@@ -10,14 +10,14 @@ from app.db import get_server_connection, load_sql_file
 
 @pytest.fixture(scope="session")
 def isolated_mysql_database():
-    database = os.getenv("TEST_MYSQL_DATABASE")
-    if not database:
-        pytest.skip("TEST_MYSQL_DATABASE is required")
+    # Default to an isolated test database so plain `pytest` always exercises
+    # MySQL. Misconfiguration fails loudly instead of silently skipping.
+    database = os.getenv("TEST_MYSQL_DATABASE", "gym_booking_test")
     if "test" not in database.lower() or not re.fullmatch(r"[A-Za-z0-9_]+", database):
-        pytest.skip("TEST_MYSQL_DATABASE must contain 'test' and use a safe identifier")
+        pytest.fail("TEST_MYSQL_DATABASE must contain 'test' and use a safe identifier")
     application_database = os.getenv("MYSQL_DATABASE", "gym_booking")
     if database.lower() == application_database.lower():
-        pytest.skip("TEST_MYSQL_DATABASE must be distinct from MYSQL_DATABASE")
+        pytest.fail("TEST_MYSQL_DATABASE must be distinct from MYSQL_DATABASE")
 
     application = create_app(
         {"TESTING": True, "MYSQL_DATABASE": database}

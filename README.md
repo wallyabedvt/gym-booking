@@ -39,11 +39,11 @@ SOURCE db/seed.sql;
 
 ## Tests
 
-Set `TEST_MYSQL_DATABASE` to an isolated database name containing `test`, then
-run:
+Tests use an isolated MySQL database named by `TEST_MYSQL_DATABASE`
+(default `gym_booking_test`), which they create, load from `db/schema.sql`
+and `db/seed.sql`, and drop. Run:
 
 ```powershell
-$env:TEST_MYSQL_DATABASE="gym_booking_test"
 py -m pytest
 ```
 
