@@ -225,6 +225,34 @@ def test_duplicate_name_on_rename_is_rejected_without_database_change(isolated_c
     }
 
 
+def test_blank_name_on_rename_is_rejected_without_database_change(isolated_class_type_app):
+    client = isolated_class_type_app.test_client()
+
+    response = client.post(
+        "/class-types/1/edit",
+        data={"name": "   ", "description": "Should not be saved"},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"name is required" in response.data
+
+    connection = get_connection(isolated_class_type_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT name, description FROM class_types WHERE id = 1"
+            )
+            unchanged = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert unchanged == {
+        "name": "Yoga",
+        "description": "Mobility and beginner-friendly yoga practice",
+    }
+
+
 def test_blank_name_is_rejected_without_database_change(isolated_class_type_app):
     client = isolated_class_type_app.test_client()
 

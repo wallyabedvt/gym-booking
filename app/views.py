@@ -160,11 +160,18 @@ def register_routes(app):
                     "danger",
                 )
                 return redirect(url_for("class_types"))
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "DELETE FROM class_types WHERE id = %s",
-                    (class_type_id,),
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "DELETE FROM class_types WHERE id = %s",
+                        (class_type_id,),
+                    )
+            except pymysql.err.IntegrityError:
+                flash(
+                    "Cannot delete this class type because a session references it.",
+                    "danger",
                 )
+                return redirect(url_for("class_types"))
         finally:
             connection.close()
 
