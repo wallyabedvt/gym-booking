@@ -1,0 +1,64 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Gym Booking - Class Types{% endblock title %}
+
+{% block content %}
+<main class="container py-5">
+    <h1>Class Types</h1>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <form action="{{ url_for('create_class_type') }}" method="post" class="mb-4">
+        <div class="mb-3">
+            <label for="name" class="form-label">Name</label>
+            <input id="name" name="name" type="text" class="form-control" maxlength="100" required>
+        </div>
+        <div class="mb-3">
+            <label for="description" class="form-label">Description</label>
+            <textarea id="description" name="description" class="form-control"></textarea>
+        </div>
+        <button type="submit" class="btn btn-primary">Create class type</button>
+    </form>
+
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Description</th>
+                <th>Status</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for class_type in class_types %}
+            <tr>
+                <td>{{ class_type.name }}</td>
+                <td>{{ class_type.description or "" }}</td>
+                <td>{{ class_type.status }}</td>
+                <td>
+                    <form action="{{ url_for('edit_class_type', class_type_id=class_type.id) }}" method="post" class="d-flex gap-2">
+                        <input name="name" type="text" value="{{ class_type.name }}" maxlength="100" required aria-label="Name">
+                        <input name="description" type="text" value="{{ class_type.description or '' }}" aria-label="Description">
+                        <button type="submit" class="btn btn-sm btn-secondary">Rename</button>
+                    </form>
+                    {% if class_type.status == 'active' %}
+                    <form action="{{ url_for('deactivate_class_type', class_type_id=class_type.id) }}" method="post" class="mt-2">
+                        <button type="submit" class="btn btn-sm btn-warning">Deactivate</button>
+                    </form>
+                    {% endif %}
+                    <form action="{{ url_for('delete_class_type', class_type_id=class_type.id) }}" method="post" class="mt-2">
+                        <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</main>
+{% endblock content %}
