@@ -10,6 +10,17 @@ def trimmed_name(value):
     return (value or "").strip()
 
 
+CLASS_TYPE_NAME_MAX_LENGTH = 100  # matches class_types.name VARCHAR(100)
+
+
+def class_type_name_error(name):
+    if not name:
+        return "Class type name is required."
+    if len(name) > CLASS_TYPE_NAME_MAX_LENGTH:
+        return f"Class type name must be {CLASS_TYPE_NAME_MAX_LENGTH} characters or fewer."
+    return None
+
+
 def trimmed_description(value):
     return (value or "").strip() or None
 
@@ -66,8 +77,9 @@ def register_routes(app):
     def create_class_type():
         name = trimmed_name(request.form.get("name"))
         description = trimmed_description(request.form.get("description"))
-        if not name:
-            flash("Class type name is required.", "danger")
+        error = class_type_name_error(name)
+        if error:
+            flash(error, "danger")
             return redirect(url_for("class_types"))
 
         connection = get_connection(app)
@@ -95,8 +107,9 @@ def register_routes(app):
     def edit_class_type(class_type_id):
         name = trimmed_name(request.form.get("name"))
         description = trimmed_description(request.form.get("description"))
-        if not name:
-            flash("Class type name is required.", "danger")
+        error = class_type_name_error(name)
+        if error:
+            flash(error, "danger")
             return redirect(url_for("class_types"))
 
         connection = get_connection(app)

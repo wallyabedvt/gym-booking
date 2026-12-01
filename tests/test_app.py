@@ -303,3 +303,45 @@ def test_delete_of_referenced_class_type_is_blocked(isolated_class_type_app):
         connection.close()
 
     assert remaining == 1
+
+
+def test_overlong_name_is_rejected_without_database_change(isolated_class_type_app):
+    client = isolated_class_type_app.test_client()
+    too_long = "A" * 101
+
+    connection = get_connection(isolated_class_type_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) AS count FROM class_types")
+            before = cursor.fetchone()["count"]
+    finally:
+        connection.close()
+
+    create = client.post(
+        "/class-types/create",
+        data={"name": too_long, "description": ""},
+        follow_redirects=True,
+    )
+    rename = client.post(
+        "/class-types/1/edit",
+        data={"name": too_long, "description": ""},
+        follow_redirects=True,
+    )
+
+    assert create.status_code == 200
+    assert rename.status_code == 200
+    assert b"100 characters or fewer" in create.data
+    assert b"100 characters or fewer" in rename.data
+
+    connection = get_connection(isolated_class_type_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) AS count FROM class_types")
+            after = cursor.fetchone()["count"]
+            cursor.execute("SELECT name FROM class_types WHERE id = 1")
+            first = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert after == before
+    assert first == {"name": "Yoga"}
