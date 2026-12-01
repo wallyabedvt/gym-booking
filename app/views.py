@@ -1,21 +1,20 @@
 # -*- encoding: utf-8 -*-
-"""
-Copyright (c) 2019 - present AppSeed.us
-"""
 
-# Flask modules
-from flask   import render_template, request, redirect, url_for, flash
-from jinja2  import TemplateNotFound
+from flask import jsonify, render_template
 
-# App modules
-from app import app
-# from app.models import Profiles
+from app.db import healthcheck
 
-# App main route + generic routing
-@app.route('/')
-def index():
-    return render_template('index.html')
 
-@app.route('/about')
-def about():
-    return render_template('about.html')
+def register_routes(app):
+    @app.route("/")
+    def index():
+        return render_template("index.html")
+
+    @app.route("/about")
+    def about():
+        return render_template("about.html")
+
+    @app.route("/healthz")
+    def healthz():
+        healthcheck(app)
+        return jsonify({"database": "ok"})
