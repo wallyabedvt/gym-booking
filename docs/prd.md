@@ -58,6 +58,7 @@ The app enforces the agreed scheduling and capacity rules, preserves relevant hi
 44. As front-desk staff, I want booking and cancellation changes to stop when a session starts, so that the roster is stable once the session begins.
 45. As front-desk staff, I want overlapping bookings for the same member to be allowed, so that the app does not add member time-conflict checks to this project.
 46. As front-desk staff, I want clear explanations when booking, editing, cancellation, or deletion is rejected, so that I know what needs to change.
+47. As front-desk staff, I want invalid form input (a blank name, a capacity that is not a whole number of at least 1, a malformed email, or a missing or unparseable date/time) rejected with a clear message on the form, so that bad data never reaches the database.
 
 ## Implementation Decisions
 
@@ -68,6 +69,7 @@ The app enforces the agreed scheduling and capacity rules, preserves relevant hi
 - A class session is one dated occurrence, not a recurring series. It references one class type and one instructor and has local start/end times and a capacity. The end must be after the start.
 - Class types, instructors, and members have active/inactive status. Inactive class types cannot be selected for new sessions, inactive instructors cannot be newly assigned, and inactive members cannot receive new bookings. Existing sessions and booking history remain available where specified.
 - Members and instructors require a name and may have phone and email contact details. Names and contact details are not unique.
+- Validate every form on the server, not only in the browser. Names (member, instructor, class type) are required and must not be blank after trimming; capacity must be a whole number of at least 1; an email, when provided, must be a valid email format; start and end must be valid date-times. Invalid input is rejected without changing the database, and the form is shown again with a clear message.
 - A class type, instructor, or member may be hard-deleted only when no session or booking references it. Otherwise, block deletion with a clear message and allow staff to deactivate it instead.
 - A session with no booking history may be hard-deleted. A session with any booking history cannot be hard-deleted; it can be canceled and retained. Canceling a session marks its active bookings canceled.
 - Session time, type, instructor, and capacity may be edited before the session starts. Time edits must have an end after the start; instructor changes must use an active instructor and must not overlap another session assigned to that instructor. Back-to-back sessions are allowed. Member schedule overlaps are not checked.
@@ -84,7 +86,7 @@ The app enforces the agreed scheduling and capacity rules, preserves relevant hi
 - Test observable application behavior, not internal helper calls or implementation-specific structure. Assert user-visible responses and the resulting MySQL state.
 - Use Flask’s test client against an isolated MySQL test database to exercise staff workflows at the application boundary. Do not run destructive tests against the local application database.
 - Cover record creation, edits, deactivation, guarded deletion, session scheduling, rosters, booking and cancellation, session cancellation, and history preservation.
-- Exercise the key rules through application workflows: case-insensitive class-type uniqueness; end-after-start validation; instructor overlap rejection and exact back-to-back acceptance; member overlaps allowed; inactive-member booking rejection; duplicate active-booking rejection with canceled-history rebooking; normal capacity rejection; one explicit extra booking and rejection of a second; capacity-edit guards; and the start-time boundary for booking/cancellation.
+- Exercise the key rules through application workflows: case-insensitive class-type uniqueness; end-after-start validation; instructor overlap rejection and exact back-to-back acceptance; member overlaps allowed; inactive-member booking rejection; duplicate active-booking rejection with canceled-history rebooking; normal capacity rejection; one explicit extra booking and rejection of a second; capacity-edit guards; and the start-time boundary for booking/cancellation; and server-side rejection of invalid form input (blank names, zero or non-numeric capacity, malformed email or dates) with no database change.
 - Verify that inactive types and instructors do not invalidate existing sessions, and that deleting referenced records is blocked while unreferenced records can be removed.
 - No automated test suite or comparable route/database test prior art currently exists; the tests directory contains only a placeholder. Establish the first application-level integration tests for these workflows.
 
