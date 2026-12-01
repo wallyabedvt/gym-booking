@@ -79,6 +79,7 @@ The app enforces the agreed scheduling and capacity rules, preserves relevant hi
 - Canceled booking history includes the cancellation time and a source distinguishing an individual booking cancellation from cancellation caused by canceling the session. Staff identity is not recorded because the app has no sign-in.
 - No booking or cancellation changes are allowed at or after the session start time.
 - The app has no authentication or authorization roles. It is intended to run locally on the front-desk computer; adding access control is a prerequisite if the app is later deployed.
+- Security baseline: every SQL statement uses parameterized queries, never string formatting or concatenation of user input; database credentials come from environment variables or a git-ignored `.env` file and are never hard-coded or committed; every action that changes data (create, edit, delete, deactivate, book, cancel) is a POST form submission, never a GET link.
 - There is no waitlist, attendance/check-in/no-show workflow, member portal, recurring schedule, payment flow, or member schedule-conflict check.
 
 ## Testing Decisions
