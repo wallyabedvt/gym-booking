@@ -1,5 +1,6 @@
 # -*- encoding: utf-8 -*-
 
+import pymysql
 from flask import jsonify, render_template, request, redirect, url_for, flash
 
 from app.db import healthcheck, get_connection
@@ -74,12 +75,16 @@ def register_routes(app):
             if class_type_name_exists(connection, name):
                 flash("A class type with that name already exists.", "danger")
                 return redirect(url_for("class_types"))
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "INSERT INTO class_types (name, description, status) "
-                    "VALUES (%s, %s, 'active')",
-                    (name, description),
-                )
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "INSERT INTO class_types (name, description, status) "
+                        "VALUES (%s, %s, 'active')",
+                        (name, description),
+                    )
+            except pymysql.err.IntegrityError:
+                flash("A class type with that name already exists.", "danger")
+                return redirect(url_for("class_types"))
         finally:
             connection.close()
 
@@ -102,12 +107,16 @@ def register_routes(app):
             if class_type_name_exists(connection, name, excluding_id=class_type_id):
                 flash("A class type with that name already exists.", "danger")
                 return redirect(url_for("class_types"))
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "UPDATE class_types SET name = %s, description = %s "
-                    "WHERE id = %s",
-                    (name, description, class_type_id),
-                )
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE class_types SET name = %s, description = %s "
+                        "WHERE id = %s",
+                        (name, description, class_type_id),
+                    )
+            except pymysql.err.IntegrityError:
+                flash("A class type with that name already exists.", "danger")
+                return redirect(url_for("class_types"))
         finally:
             connection.close()
 
