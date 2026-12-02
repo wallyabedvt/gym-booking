@@ -1,4 +1,5 @@
 import os
+from datetime import timedelta
 
 import pytest
 
@@ -64,6 +65,26 @@ def isolated_instructor_app(isolated_mysql_app):
 
 @pytest.fixture
 def isolated_member_app(isolated_mysql_app):
+    database = isolated_mysql_app.config["MYSQL_DATABASE"]
+    connection = get_server_connection(isolated_mysql_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP DATABASE IF EXISTS `" + database + "`")
+            cursor.execute(
+                "CREATE DATABASE `" + database + "` "
+                "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+    finally:
+        connection.close()
+
+    root = Path(__file__).resolve().parents[1]
+    load_sql_file(isolated_mysql_app, root / "db" / "schema.sql", database)
+    load_sql_file(isolated_mysql_app, root / "db" / "seed.sql", database)
+    return isolated_mysql_app
+
+
+@pytest.fixture
+def isolated_session_app(isolated_mysql_app):
     database = isolated_mysql_app.config["MYSQL_DATABASE"]
     connection = get_server_connection(isolated_mysql_app)
     try:
@@ -841,3 +862,205 @@ def test_delete_of_referenced_member_is_blocked(isolated_member_app):
         connection.close()
 
     assert remaining["count"] == 1
+
+
+def test_staff_can_view_upcoming_sessions_with_booking_counts(isolated_session_app):
+    response = isolated_session_app.test_client().get("/sessions")
+
+    assert response.status_code == 200
+    assert b"Class Schedule" in response.data
+    assert b"Yoga" in response.data
+    assert b"Maya Chen" in response.data
+    assert b"Capacity" in response.data
+    assert b"Active bookings" in response.data
+
+
+def test_staff_can_view_active_and_canceled_roster_history(isolated_session_app):
+    client = isolated_session_app.test_client()
+    active_response = client.get("/sessions/1/roster")
+    canceled_response = client.get("/sessions/2/roster")
+
+    assert active_response.status_code == 200
+    assert b"Session Roster" in active_response.data
+    assert b"Alex Morgan" in active_response.data
+    assert b"Taylor Kim" in active_response.data
+    assert b"active" in active_response.data
+    assert b"over-capacity" in active_response.data
+    assert canceled_response.status_code == 200
+    assert b"Taylor Kim" in canceled_response.data
+    assert b"canceled" in canceled_response.data
+    assert b"booking" in canceled_response.data
+
+
+def test_staff_can_create_a_session_with_active_type_and_instructor(isolated_session_app):
+    client = isolated_session_app.test_client()
+
+    response = client.post(
+        "/sessions/create",
+        data={
+            "class_type_id": "2",
+            "instructor_id": "2",
+            "start_at": "2030-01-10T10:00",
+            "end_at": "2030-01-10T11:00",
+            "capacity": "12",
+        },
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"Session created." in response.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT ct.name AS class_type_name, i.name AS instructor_name, "
+                "cs.start_at, cs.end_at, cs.capacity "
+                "FROM class_sessions cs "
+                "JOIN class_types ct ON ct.id = cs.class_type_id "
+                "JOIN instructors i ON i.id = cs.instructor_id "
+                "WHERE cs.capacity = 12"
+            )
+            created = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert created["class_type_name"] == "Spin"
+    assert created["instructor_name"] == "Jordan Blake"
+    assert created["capacity"] == 12
+
+
+def test_invalid_session_times_are_rejected_without_database_change(isolated_session_app):
+    client = isolated_session_app.test_client()
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) AS count FROM class_sessions")
+            before = cursor.fetchone()["count"]
+    finally:
+        connection.close()
+
+    cases = [
+        (
+            {"start_at": "2030-01-10T12:00", "end_at": "2030-01-10T11:00"},
+            b"End time must be after start time",
+        ),
+        (
+            {"start_at": "2030-01-10T12:00", "end_at": "2030-01-10T12:00"},
+            b"End time must be after start time",
+        ),
+        (
+            {"start_at": "", "end_at": "2030-01-10T12:00"},
+            b"Start and end times are required",
+        ),
+        (
+            {"start_at": "not-a-time", "end_at": "2030-01-10T12:00"},
+            b"Enter valid start and end times",
+        ),
+    ]
+
+    for times, expected in cases:
+        data = {
+            "class_type_id": "1",
+            "instructor_id": "1",
+            "capacity": "10",
+            **times,
+        }
+        response = client.post("/sessions/create", data=data, follow_redirects=True)
+        assert expected in response.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) AS count FROM class_sessions")
+            after = cursor.fetchone()["count"]
+    finally:
+        connection.close()
+
+    assert after == before
+
+
+def test_instructor_overlaps_are_rejected_but_back_to_back_is_allowed(isolated_session_app):
+    client = isolated_session_app.test_client()
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT start_at, end_at FROM class_sessions "
+                "WHERE instructor_id = 1 ORDER BY start_at LIMIT 1"
+            )
+            existing = cursor.fetchone()
+    finally:
+        connection.close()
+
+    overlap_start = existing["start_at"] + timedelta(minutes=15)
+    overlap_end = existing["end_at"] - timedelta(minutes=15)
+    overlap = client.post(
+        "/sessions/create",
+        data={
+            "class_type_id": "2",
+            "instructor_id": "1",
+            "start_at": overlap_start.strftime("%Y-%m-%dT%H:%M:%S"),
+            "end_at": overlap_end.strftime("%Y-%m-%dT%H:%M:%S"),
+            "capacity": "10",
+        },
+        follow_redirects=True,
+    )
+    assert overlap.status_code == 200
+    assert b"overlaps another class session" in overlap.data
+
+    back_to_back_start = existing["end_at"]
+    back_to_back_end = existing["end_at"] + timedelta(minutes=30)
+
+    allowed = client.post(
+        "/sessions/create",
+        data={
+            "class_type_id": "2",
+            "instructor_id": "1",
+            "start_at": back_to_back_start.strftime("%Y-%m-%dT%H:%M:%S"),
+            "end_at": back_to_back_end.strftime("%Y-%m-%dT%H:%M:%S"),
+            "capacity": "10",
+        },
+        follow_redirects=True,
+    )
+    assert b"Session created." in allowed.data, allowed.data.decode("utf-8", errors="replace")
+
+
+def test_inactive_types_and_instructors_are_unavailable_but_existing_sessions_remain(isolated_session_app):
+    client = isolated_session_app.test_client()
+
+    client.post("/class-types/1/deactivate", follow_redirects=True)
+    client.post("/instructors/1/deactivate", follow_redirects=True)
+
+    schedule = client.get("/sessions")
+    assert schedule.status_code == 200
+    assert b"Yoga" in schedule.data
+    assert b"Maya Chen" in schedule.data
+    assert b"Sam Rivera" not in schedule.data
+
+    rejected_type = client.post(
+        "/sessions/create",
+        data={
+            "class_type_id": "1",
+            "instructor_id": "2",
+            "start_at": "2030-01-10T10:00",
+            "end_at": "2030-01-10T11:00",
+            "capacity": "10",
+        },
+        follow_redirects=True,
+    )
+    assert b"Select an active class type." in rejected_type.data
+
+    rejected_instructor = client.post(
+        "/sessions/create",
+        data={
+            "class_type_id": "2",
+            "instructor_id": "1",
+            "start_at": "2030-01-10T10:00",
+            "end_at": "2030-01-10T11:00",
+            "capacity": "10",
+        },
+        follow_redirects=True,
+    )
+    assert b"Select an active instructor." in rejected_instructor.data

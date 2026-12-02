@@ -1,0 +1,82 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Gym Booking - Class Schedule{% endblock title %}
+
+{% block content %}
+<main class="container py-5">
+    <h1>Class Schedule</h1>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <form action="{{ url_for('create_session') }}" method="post" class="mb-4">
+        <div class="row g-3">
+            <div class="col-md-3">
+                <label for="class_type_id" class="form-label">Class type</label>
+                <select id="class_type_id" name="class_type_id" class="form-control" required>
+                    <option value="">Select class type</option>
+                    {% for class_type in active_class_types %}
+                    <option value="{{ class_type.id }}">{{ class_type.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label for="instructor_id" class="form-label">Instructor</label>
+                <select id="instructor_id" name="instructor_id" class="form-control" required>
+                    <option value="">Select instructor</option>
+                    {% for instructor in active_instructors %}
+                    <option value="{{ instructor.id }}">{{ instructor.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label for="start_at" class="form-label">Start</label>
+                <input id="start_at" name="start_at" type="datetime-local" class="form-control" required>
+            </div>
+            <div class="col-md-2">
+                <label for="end_at" class="form-label">End</label>
+                <input id="end_at" name="end_at" type="datetime-local" class="form-control" required>
+            </div>
+            <div class="col-md-1">
+                <label for="capacity" class="form-label">Capacity</label>
+                <input id="capacity" name="capacity" type="number" min="1" class="form-control" required>
+            </div>
+            <div class="col-md-1 d-flex align-items-end">
+                <button type="submit" class="btn btn-primary">Create</button>
+            </div>
+        </div>
+    </form>
+
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>Class type</th>
+                <th>Instructor</th>
+                <th>Start</th>
+                <th>End</th>
+                <th>Capacity</th>
+                <th>Active bookings</th>
+                <th>Roster</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for session in sessions %}
+            <tr>
+                <td>{{ session.class_type_name }}</td>
+                <td>{{ session.instructor_name }}</td>
+                <td>{{ session.start_at }}</td>
+                <td>{{ session.end_at }}</td>
+                <td>{{ session.capacity }}</td>
+                <td>{{ session.active_booking_count }}</td>
+                <td><a href="{{ url_for('session_roster', session_id=session.id) }}">View roster</a></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</main>
+{% endblock content %}

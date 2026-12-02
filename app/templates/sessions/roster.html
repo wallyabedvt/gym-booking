@@ -1,0 +1,38 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Gym Booking - Session Roster{% endblock title %}
+
+{% block content %}
+<main class="container py-5">
+    <h1>Session Roster</h1>
+    <p>{{ session.class_type_name }} - {{ session.instructor_name }}</p>
+    <p>{{ session.start_at }} to {{ session.end_at }}</p>
+    <p>Capacity: {{ session.capacity }}</p>
+
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>Member</th>
+                <th>Status</th>
+                <th>Booked</th>
+                <th>Canceled</th>
+                <th>Cancellation source</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for booking in bookings %}
+            <tr>
+                <td>
+                    {{ booking.member_name }}
+                    {% if booking.is_confirmed_extra %}(over-capacity){% endif %}
+                </td>
+                <td>{{ booking.status }}</td>
+                <td>{{ booking.booked_at }}</td>
+                <td>{{ booking.canceled_at or "" }}</td>
+                <td>{{ booking.cancellation_source or "" }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</main>
+{% endblock content %}

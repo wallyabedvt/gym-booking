@@ -2,6 +2,7 @@
 
 import pymysql
 import re
+from datetime import datetime
 from flask import jsonify, render_template, request, redirect, url_for, flash
 
 from app.db import healthcheck, get_connection
@@ -536,3 +537,163 @@ def register_routes(app):
 
         flash("Class type deleted.", "success")
         return redirect(url_for("class_types"))
+
+    @app.route("/sessions")
+    def sessions():
+        connection = get_connection(app)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT cs.id, ct.name AS class_type_name, "
+                    "i.name AS instructor_name, cs.start_at, cs.end_at, "
+                    "cs.capacity, COUNT(CASE WHEN b.status = 'active' "
+                    "THEN 1 ELSE NULL END) AS active_booking_count "
+                    "FROM class_sessions cs "
+                    "JOIN class_types ct ON ct.id = cs.class_type_id "
+                    "JOIN instructors i ON i.id = cs.instructor_id "
+                    "LEFT JOIN bookings b ON b.session_id = cs.id "
+                    "WHERE cs.status = 'scheduled' AND cs.start_at >= NOW() "
+                    "GROUP BY cs.id, ct.name, i.name, cs.start_at, cs.end_at, cs.capacity "
+                    "ORDER BY cs.start_at"
+                )
+                sessions = cursor.fetchall()
+
+                cursor.execute(
+                    "SELECT id, name FROM class_types "
+                    "WHERE status = 'active' ORDER BY name"
+                )
+                active_class_types = cursor.fetchall()
+
+                cursor.execute(
+                    "SELECT id, name FROM instructors "
+                    "WHERE status = 'active' ORDER BY name"
+                )
+                active_instructors = cursor.fetchall()
+        finally:
+            connection.close()
+        return render_template(
+            "sessions/index.html",
+            sessions=sessions,
+            active_class_types=active_class_types,
+            active_instructors=active_instructors,
+        )
+
+    @app.route("/sessions/create", methods=["POST"])
+    def create_session():
+        class_type_id = request.form.get("class_type_id")
+        instructor_id = request.form.get("instructor_id")
+        start_value = (request.form.get("start_at") or "").strip()
+        end_value = (request.form.get("end_at") or "").strip()
+        capacity_value = (request.form.get("capacity") or "").strip()
+
+        if not class_type_id:
+            flash("Select a class type.", "danger")
+            return redirect(url_for("sessions"))
+        if not instructor_id:
+            flash("Select an instructor.", "danger")
+            return redirect(url_for("sessions"))
+        if not start_value or not end_value:
+            flash("Start and end times are required.", "danger")
+            return redirect(url_for("sessions"))
+
+        try:
+            start_at = datetime.fromisoformat(start_value)
+            end_at = datetime.fromisoformat(end_value)
+        except ValueError:
+            flash("Enter valid start and end times.", "danger")
+            return redirect(url_for("sessions"))
+
+        if end_at <= start_at:
+            flash("End time must be after start time.", "danger")
+            return redirect(url_for("sessions"))
+
+        try:
+            capacity = int(capacity_value)
+        except (TypeError, ValueError):
+            flash("Capacity must be at least 1.", "danger")
+            return redirect(url_for("sessions"))
+        if capacity < 1:
+            flash("Capacity must be at least 1.", "danger")
+            return redirect(url_for("sessions"))
+
+        connection = get_connection(app)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM class_types "
+                    "WHERE id = %s AND status = 'active'",
+                    (class_type_id,),
+                )
+                class_type = cursor.fetchone()
+                cursor.execute(
+                    "SELECT id FROM instructors "
+                    "WHERE id = %s AND status = 'active'",
+                    (instructor_id,),
+                )
+                instructor = cursor.fetchone()
+                if class_type is None:
+                    flash("Select an active class type.", "danger")
+                    return redirect(url_for("sessions"))
+                if instructor is None:
+                    flash("Select an active instructor.", "danger")
+                    return redirect(url_for("sessions"))
+
+                cursor.execute(
+                    "SELECT id FROM class_sessions "
+                    "WHERE instructor_id = %s AND status = 'scheduled' "
+                    "AND start_at < %s AND end_at > %s "
+                    "LIMIT 1",
+                    (instructor_id, end_at, start_at),
+                )
+                overlap = cursor.fetchone()
+                if overlap:
+                    flash("This instructor overlaps another class session.", "danger")
+                    return redirect(url_for("sessions"))
+
+                cursor.execute(
+                    "INSERT INTO class_sessions "
+                    "(class_type_id, instructor_id, start_at, end_at, capacity, status) "
+                    "VALUES (%s, %s, %s, %s, %s, 'scheduled')",
+                    (class_type_id, instructor_id, start_at, end_at, capacity),
+                )
+        finally:
+            connection.close()
+
+        flash("Session created.", "success")
+        return redirect(url_for("sessions"))
+
+    @app.route("/sessions/<int:session_id>/roster")
+    def session_roster(session_id):
+        connection = get_connection(app)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT cs.id, ct.name AS class_type_name, "
+                    "i.name AS instructor_name, cs.start_at, cs.end_at, cs.capacity "
+                    "FROM class_sessions cs "
+                    "JOIN class_types ct ON ct.id = cs.class_type_id "
+                    "JOIN instructors i ON i.id = cs.instructor_id "
+                    "WHERE cs.id = %s",
+                    (session_id,),
+                )
+                session = cursor.fetchone()
+                if session is None:
+                    flash("Session not found.", "danger")
+                    return redirect(url_for("sessions"))
+                cursor.execute(
+                    "SELECT m.name AS member_name, b.status, b.booked_at, "
+                    "b.canceled_at, b.cancellation_source, b.is_confirmed_extra "
+                    "FROM bookings b "
+                    "JOIN members m ON m.id = b.member_id "
+                    "WHERE b.session_id = %s "
+                    "ORDER BY b.status, m.name",
+                    (session_id,),
+                )
+                bookings = cursor.fetchall()
+        finally:
+            connection.close()
+        return render_template(
+            "sessions/roster.html",
+            session=session,
+            bookings=bookings,
+        )
