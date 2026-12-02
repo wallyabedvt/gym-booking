@@ -984,6 +984,43 @@ def test_invalid_session_times_are_rejected_without_database_change(isolated_ses
     assert after == before
 
 
+def test_invalid_session_capacity_is_rejected_without_database_change(isolated_session_app):
+    client = isolated_session_app.test_client()
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) AS count FROM class_sessions")
+            before = cursor.fetchone()["count"]
+    finally:
+        connection.close()
+
+    for capacity in ("", "0", "-1", "abc", "65536"):
+        response = client.post(
+            "/sessions/create",
+            data={
+                "class_type_id": "1",
+                "instructor_id": "1",
+                "start_at": "2030-01-10T10:00",
+                "end_at": "2030-01-10T11:00",
+                "capacity": capacity,
+            },
+            follow_redirects=True,
+        )
+        assert response.status_code == 200
+        assert b"Capacity" in response.data
+        assert b"Session created." not in response.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) AS count FROM class_sessions")
+            after = cursor.fetchone()["count"]
+    finally:
+        connection.close()
+
+    assert after == before
+
+
 def test_instructor_overlaps_are_rejected_but_back_to_back_is_allowed(isolated_session_app):
     client = isolated_session_app.test_client()
 

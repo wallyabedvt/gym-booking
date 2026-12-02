@@ -622,6 +622,9 @@ def register_routes(app):
         if capacity < 1:
             flash("Capacity must be at least 1.", "danger")
             return redirect(url_for("sessions"))
+        if capacity > 65535:
+            flash("Capacity must be 65535 or fewer.", "danger")
+            return redirect(url_for("sessions"))
 
         connection = get_connection(app)
         try:
