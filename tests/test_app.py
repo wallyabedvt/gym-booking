@@ -62,6 +62,26 @@ def isolated_instructor_app(isolated_mysql_app):
     return isolated_mysql_app
 
 
+@pytest.fixture
+def isolated_member_app(isolated_mysql_app):
+    database = isolated_mysql_app.config["MYSQL_DATABASE"]
+    connection = get_server_connection(isolated_mysql_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP DATABASE IF EXISTS `" + database + "`")
+            cursor.execute(
+                "CREATE DATABASE `" + database + "` "
+                "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+    finally:
+        connection.close()
+
+    root = Path(__file__).resolve().parents[1]
+    load_sql_file(isolated_mysql_app, root / "db" / "schema.sql", database)
+    load_sql_file(isolated_mysql_app, root / "db" / "seed.sql", database)
+    return isolated_mysql_app
+
+
 def test_home_page_is_served_by_flask_test_client(app):
     response = app.test_client().get("/")
 
@@ -600,3 +620,224 @@ def test_malformed_email_on_instructor_edit_is_rejected_without_database_change(
         "phone": "555-0101",
         "email": "maya@example.com",
     }
+
+
+def test_staff_can_create_a_member(isolated_member_app):
+    client = isolated_member_app.test_client()
+
+    response = client.post(
+        "/members/create",
+        data={
+            "name": "  Casey Patel  ",
+            "phone": " 555-0199 ",
+            "email": " casey@example.com ",
+        },
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"Casey Patel" in response.data
+
+    connection = get_connection(isolated_member_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT name, phone, email, status FROM members "
+                "WHERE name = %s",
+                ("Casey Patel",),
+            )
+            created = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert created == {
+        "name": "Casey Patel",
+        "phone": "555-0199",
+        "email": "casey@example.com",
+        "status": "active",
+    }
+
+
+def test_staff_can_edit_a_member(isolated_member_app):
+    client = isolated_member_app.test_client()
+
+    response = client.post(
+        "/members/1/edit",
+        data={
+            "name": "  Alex Morgan Updated  ",
+            "phone": " 555-0299 ",
+            "email": " alex.updated@example.com ",
+        },
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"Alex Morgan Updated" in response.data
+
+    connection = get_connection(isolated_member_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT name, phone, email FROM members WHERE id = 1"
+            )
+            updated = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert updated == {
+        "name": "Alex Morgan Updated",
+        "phone": "555-0299",
+        "email": "alex.updated@example.com",
+    }
+
+
+def test_duplicate_member_names_and_contacts_are_allowed(isolated_member_app):
+    client = isolated_member_app.test_client()
+
+    response = client.post(
+        "/members/create",
+        data={
+            "name": "Alex Morgan",
+            "phone": "555-0201",
+            "email": "alex@example.com",
+        },
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    connection = get_connection(isolated_member_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) AS count FROM members "
+                "WHERE name = %s AND phone = %s AND email = %s",
+                ("Alex Morgan", "555-0201", "alex@example.com"),
+            )
+            duplicate = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert duplicate["count"] == 2
+
+
+def test_malformed_member_email_is_rejected_without_database_change(isolated_member_app):
+    client = isolated_member_app.test_client()
+
+    create = client.post(
+        "/members/create",
+        data={"name": "Test Member", "phone": "", "email": "not-an-email"},
+        follow_redirects=True,
+    )
+    edit = client.post(
+        "/members/1/edit",
+        data={"name": "Alex Changed", "phone": "", "email": "person@example..com"},
+        follow_redirects=True,
+    )
+
+    assert create.status_code == 200
+    assert edit.status_code == 200
+    assert b"valid email address" in create.data
+    assert b"valid email address" in edit.data
+
+    connection = get_connection(isolated_member_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) AS count FROM members WHERE name = %s",
+                ("Test Member",),
+            )
+            created = cursor.fetchone()["count"]
+            cursor.execute(
+                "SELECT name, phone, email FROM members WHERE id = 1"
+            )
+            unchanged = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert created == 0
+    assert unchanged == {
+        "name": "Alex Morgan",
+        "phone": "555-0201",
+        "email": "alex@example.com",
+    }
+
+
+def test_blank_and_overlong_member_names_are_rejected(isolated_member_app):
+    client = isolated_member_app.test_client()
+
+    blank_create = client.post(
+        "/members/create",
+        data={"name": "   ", "phone": "", "email": ""},
+        follow_redirects=True,
+    )
+    overlong_edit = client.post(
+        "/members/1/edit",
+        data={"name": "A" * 151, "phone": "", "email": ""},
+        follow_redirects=True,
+    )
+
+    assert b"Member name is required" in blank_create.data
+    assert b"150 characters or fewer" in overlong_edit.data
+
+
+def test_staff_can_deactivate_a_member_without_removing_booking_history(isolated_member_app):
+    client = isolated_member_app.test_client()
+
+    response = client.post("/members/1/deactivate", follow_redirects=True)
+
+    assert response.status_code == 200
+    assert b"inactive" in response.data
+
+    connection = get_connection(isolated_member_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT m.status, COUNT(b.id) AS booking_count "
+                "FROM members m "
+                "LEFT JOIN bookings b ON b.member_id = m.id "
+                "WHERE m.id = 1"
+            )
+            result = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert result["status"] == "inactive"
+    assert result["booking_count"] >= 1
+
+
+def test_staff_can_delete_an_unreferenced_member(isolated_member_app):
+    client = isolated_member_app.test_client()
+
+    response = client.post("/members/5/delete", follow_redirects=True)
+
+    assert response.status_code == 200
+    assert b"deleted" in response.data
+
+    connection = get_connection(isolated_member_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) AS count FROM members WHERE id = 5")
+            result = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert result["count"] == 0
+
+
+def test_delete_of_referenced_member_is_blocked(isolated_member_app):
+    client = isolated_member_app.test_client()
+
+    response = client.post("/members/1/delete", follow_redirects=True)
+
+    assert response.status_code == 200
+    assert b"Cannot delete" in response.data
+
+    connection = get_connection(isolated_member_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) AS count FROM members WHERE id = 1")
+            remaining = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert remaining["count"] == 1

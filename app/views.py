@@ -114,6 +114,26 @@ def find_instructor(connection, instructor_id):
         return cursor.fetchone()
 
 
+def find_member(connection, member_id):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT id, name, phone, email, status FROM members WHERE id = %s",
+            (member_id,),
+        )
+        return cursor.fetchone()
+
+
+MEMBER_NAME_MAX_LENGTH = 150
+
+
+def member_name_error(name):
+    if not name:
+        return "Member name is required."
+    if len(name) > MEMBER_NAME_MAX_LENGTH:
+        return f"Member name must be {MEMBER_NAME_MAX_LENGTH} characters or fewer."
+    return None
+
+
 def register_routes(app):
     @app.route("/")
     def index():
@@ -254,6 +274,136 @@ def register_routes(app):
 
         flash("Instructor deleted.", "success")
         return redirect(url_for("instructors"))
+
+    @app.route("/members")
+    def members():
+        connection = get_connection(app)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, name, phone, email, status, updated_at "
+                    "FROM members ORDER BY name"
+                )
+                members = cursor.fetchall()
+        finally:
+            connection.close()
+        return render_template("members/index.html", members=members)
+
+    @app.route("/members/create", methods=["POST"])
+    def create_member():
+        name = trimmed_name(request.form.get("name"))
+        phone = trimmed_optional(request.form.get("phone"))
+        email = trimmed_optional(request.form.get("email"))
+
+        error = member_name_error(name)
+        if error is None:
+            error = phone_error(phone)
+        if error is None:
+            error = email_error(email)
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("members"))
+
+        connection = get_connection(app)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO members (name, phone, email, status) "
+                    "VALUES (%s, %s, %s, 'active')",
+                    (name, phone, email),
+                )
+        finally:
+            connection.close()
+
+        flash("Member created.", "success")
+        return redirect(url_for("members"))
+
+    @app.route("/members/<int:member_id>/edit", methods=["POST"])
+    def edit_member(member_id):
+        name = trimmed_name(request.form.get("name"))
+        phone = trimmed_optional(request.form.get("phone"))
+        email = trimmed_optional(request.form.get("email"))
+
+        error = member_name_error(name)
+        if error is None:
+            error = phone_error(phone)
+        if error is None:
+            error = email_error(email)
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("members"))
+
+        connection = get_connection(app)
+        try:
+            if find_member(connection, member_id) is None:
+                flash("Member not found.", "danger")
+                return redirect(url_for("members"))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE members SET name = %s, phone = %s, email = %s "
+                    "WHERE id = %s",
+                    (name, phone, email, member_id),
+                )
+        finally:
+            connection.close()
+
+        flash("Member updated.", "success")
+        return redirect(url_for("members"))
+
+    @app.route("/members/<int:member_id>/deactivate", methods=["POST"])
+    def deactivate_member(member_id):
+        connection = get_connection(app)
+        try:
+            if find_member(connection, member_id) is None:
+                flash("Member not found.", "danger")
+                return redirect(url_for("members"))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE members SET status = 'inactive' WHERE id = %s",
+                    (member_id,),
+                )
+        finally:
+            connection.close()
+
+        flash("Member deactivated.", "success")
+        return redirect(url_for("members"))
+
+    @app.route("/members/<int:member_id>/delete", methods=["POST"])
+    def delete_member(member_id):
+        connection = get_connection(app)
+        try:
+            if find_member(connection, member_id) is None:
+                flash("Member not found.", "danger")
+                return redirect(url_for("members"))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM bookings WHERE member_id = %s LIMIT 1",
+                    (member_id,),
+                )
+                referenced = cursor.fetchone()
+            if referenced:
+                flash(
+                    "Cannot delete this member because a booking references it.",
+                    "danger",
+                )
+                return redirect(url_for("members"))
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "DELETE FROM members WHERE id = %s",
+                        (member_id,),
+                    )
+            except pymysql.err.IntegrityError:
+                flash(
+                    "Cannot delete this member because a booking references it.",
+                    "danger",
+                )
+                return redirect(url_for("members"))
+        finally:
+            connection.close()
+
+        flash("Member deleted.", "success")
+        return redirect(url_for("members"))
 
     @app.route("/class-types")
     def class_types():

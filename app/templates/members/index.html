@@ -1,0 +1,71 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Gym Booking - Members{% endblock title %}
+
+{% block content %}
+<main class="container py-5">
+    <h1>Members</h1>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <form action="{{ url_for('create_member') }}" method="post" class="mb-4">
+        <div class="mb-3">
+            <label for="name" class="form-label">Name</label>
+            <input id="name" name="name" type="text" class="form-control" maxlength="150" required>
+        </div>
+        <div class="mb-3">
+            <label for="phone" class="form-label">Phone</label>
+            <input id="phone" name="phone" type="text" class="form-control" maxlength="50">
+        </div>
+        <div class="mb-3">
+            <label for="email" class="form-label">Email</label>
+            <input id="email" name="email" type="email" class="form-control" maxlength="254">
+        </div>
+        <button type="submit" class="btn btn-primary">Create member</button>
+    </form>
+
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Phone</th>
+                <th>Email</th>
+                <th>Status</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for member in members %}
+            <tr>
+                <td>{{ member.name }}</td>
+                <td>{{ member.phone or "" }}</td>
+                <td>{{ member.email or "" }}</td>
+                <td>{{ member.status }}</td>
+                <td>
+                    <form action="{{ url_for('edit_member', member_id=member.id) }}" method="post" class="d-flex gap-2">
+                        <input name="name" type="text" value="{{ member.name }}" maxlength="150" required aria-label="Name">
+                        <input name="phone" type="text" value="{{ member.phone or '' }}" maxlength="50" aria-label="Phone">
+                        <input name="email" type="email" value="{{ member.email or '' }}" maxlength="254" aria-label="Email">
+                        <button type="submit" class="btn btn-sm btn-secondary">Edit</button>
+                    </form>
+                    {% if member.status == 'active' %}
+                    <form action="{{ url_for('deactivate_member', member_id=member.id) }}" method="post" class="mt-2">
+                        <button type="submit" class="btn btn-sm btn-warning">Deactivate</button>
+                    </form>
+                    {% endif %}
+                    <form action="{{ url_for('delete_member', member_id=member.id) }}" method="post" class="mt-2">
+                        <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</main>
+{% endblock content %}
