@@ -1,3 +1,4 @@
+from datetime import datetime
 import os
 from datetime import timedelta
 
@@ -873,6 +874,22 @@ def test_staff_can_view_upcoming_sessions_with_booking_counts(isolated_session_a
     assert b"Maya Chen" in response.data
     assert b"Capacity" in response.data
     assert b"Active bookings" in response.data
+
+
+def test_schedule_uses_the_app_clock_to_decide_upcoming_sessions(
+    isolated_session_app, monkeypatch
+):
+    client = isolated_session_app.test_client()
+
+    monkeypatch.setitem(isolated_session_app.config, "NOW", lambda: datetime(2000, 1, 1))
+    past_now = client.get("/sessions")
+    monkeypatch.setitem(isolated_session_app.config, "NOW", lambda: datetime(2100, 1, 1))
+    future_now = client.get("/sessions")
+
+    assert past_now.status_code == 200
+    assert future_now.status_code == 200
+    assert b"View roster" in past_now.data
+    assert b"View roster" not in future_now.data
 
 
 def test_staff_can_view_active_and_canceled_roster_history(isolated_session_app):

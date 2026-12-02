@@ -552,9 +552,11 @@ def register_routes(app):
                     "JOIN class_types ct ON ct.id = cs.class_type_id "
                     "JOIN instructors i ON i.id = cs.instructor_id "
                     "LEFT JOIN bookings b ON b.session_id = cs.id "
-                    "WHERE cs.status = 'scheduled' AND cs.start_at >= NOW() "
+                    "WHERE cs.status = 'scheduled' AND cs.start_at >= %s "
                     "GROUP BY cs.id, ct.name, i.name, cs.start_at, cs.end_at, cs.capacity "
-                    "ORDER BY cs.start_at"
+                    "ORDER BY cs.start_at",
+                    # Use the app's replaceable clock, not MySQL NOW(), so tests can set "now".
+                    (app.config["NOW"](),),
                 )
                 sessions = cursor.fetchall()
 
