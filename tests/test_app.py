@@ -463,6 +463,19 @@ def test_malformed_instructor_email_is_rejected_without_database_change(isolated
     assert result["count"] == 0
 
 
+def test_malformed_instructor_email_with_empty_domain_label_is_rejected(isolated_instructor_app):
+    client = isolated_instructor_app.test_client()
+
+    response = client.post(
+        "/instructors/create",
+        data={"name": "Test Instructor", "phone": "", "email": "person@example..com"},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"valid email address" in response.data
+
+
 def test_staff_can_deactivate_an_instructor_without_removing_existing_sessions(isolated_instructor_app):
     client = isolated_instructor_app.test_client()
 

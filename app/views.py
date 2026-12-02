@@ -52,8 +52,32 @@ def phone_error(phone):
 def email_error(email):
     if email and len(email) > INSTRUCTOR_EMAIL_MAX_LENGTH:
         return f"Email must be {INSTRUCTOR_EMAIL_MAX_LENGTH} characters or fewer."
-    if email and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) is None:
-        return "Enter a valid email address."
+    if email:
+        if email.count("@") != 1:
+            return "Enter a valid email address."
+        local, domain = email.split("@")
+        if (
+            not local
+            or len(local) > 64
+            or local.startswith(".")
+            or local.endswith(".")
+            or ".." in local
+            or re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+", local) is None
+        ):
+            return "Enter a valid email address."
+        domain_labels = domain.split(".")
+        if (
+            len(domain_labels) < 2
+            or any(
+                not label
+                or len(label) > 63
+                or label.startswith("-")
+                or label.endswith("-")
+                or re.fullmatch(r"[A-Za-z0-9-]+", label) is None
+                for label in domain_labels
+            )
+        ):
+            return "Enter a valid email address."
     return None
 
 
