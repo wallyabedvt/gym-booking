@@ -1,6 +1,7 @@
 # -*- encoding: utf-8 -*-
 
 import pymysql
+import re
 from flask import jsonify, render_template, request, redirect, url_for, flash
 
 from app.db import healthcheck, get_connection
@@ -23,6 +24,37 @@ def class_type_name_error(name):
 
 def trimmed_description(value):
     return (value or "").strip() or None
+
+
+INSTRUCTOR_NAME_MAX_LENGTH = 150
+INSTRUCTOR_PHONE_MAX_LENGTH = 50
+INSTRUCTOR_EMAIL_MAX_LENGTH = 254
+
+
+def trimmed_optional(value):
+    return (value or "").strip() or None
+
+
+def instructor_name_error(name):
+    if not name:
+        return "Instructor name is required."
+    if len(name) > INSTRUCTOR_NAME_MAX_LENGTH:
+        return f"Instructor name must be {INSTRUCTOR_NAME_MAX_LENGTH} characters or fewer."
+    return None
+
+
+def phone_error(phone):
+    if phone and len(phone) > INSTRUCTOR_PHONE_MAX_LENGTH:
+        return f"Phone must be {INSTRUCTOR_PHONE_MAX_LENGTH} characters or fewer."
+    return None
+
+
+def email_error(email):
+    if email and len(email) > INSTRUCTOR_EMAIL_MAX_LENGTH:
+        return f"Email must be {INSTRUCTOR_EMAIL_MAX_LENGTH} characters or fewer."
+    if email and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) is None:
+        return "Enter a valid email address."
+    return None
 
 
 def find_class_type(connection, class_type_id):
@@ -49,6 +81,15 @@ def class_type_name_exists(connection, name, excluding_id=None):
         return cursor.fetchone() is not None
 
 
+def find_instructor(connection, instructor_id):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT id, name, phone, email, status FROM instructors WHERE id = %s",
+            (instructor_id,),
+        )
+        return cursor.fetchone()
+
+
 def register_routes(app):
     @app.route("/")
     def index():
@@ -58,6 +99,137 @@ def register_routes(app):
     def healthz():
         healthcheck(app)
         return jsonify({"database": "ok"})
+
+    @app.route("/instructors")
+    def instructors():
+        connection = get_connection(app)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, name, phone, email, status, updated_at "
+                    "FROM instructors ORDER BY name"
+                )
+                instructors = cursor.fetchall()
+        finally:
+            connection.close()
+        return render_template("instructors/index.html", instructors=instructors)
+
+    @app.route("/instructors/create", methods=["POST"])
+    def create_instructor():
+        name = trimmed_name(request.form.get("name"))
+        phone = trimmed_optional(request.form.get("phone"))
+        email = trimmed_optional(request.form.get("email"))
+
+        error = instructor_name_error(name)
+        if error is None:
+            error = phone_error(phone)
+        if error is None:
+            error = email_error(email)
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("instructors"))
+
+        connection = get_connection(app)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO instructors (name, phone, email, status) "
+                    "VALUES (%s, %s, %s, 'active')",
+                    (name, phone, email),
+                )
+        finally:
+            connection.close()
+
+        flash("Instructor created.", "success")
+        return redirect(url_for("instructors"))
+
+    @app.route("/instructors/<int:instructor_id>/edit", methods=["POST"])
+    def edit_instructor(instructor_id):
+        name = trimmed_name(request.form.get("name"))
+        phone = trimmed_optional(request.form.get("phone"))
+        email = trimmed_optional(request.form.get("email"))
+
+        error = instructor_name_error(name)
+        if error is None:
+            error = phone_error(phone)
+        if error is None:
+            error = email_error(email)
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("instructors"))
+
+        connection = get_connection(app)
+        try:
+            if find_instructor(connection, instructor_id) is None:
+                flash("Instructor not found.", "danger")
+                return redirect(url_for("instructors"))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE instructors SET name = %s, phone = %s, email = %s "
+                    "WHERE id = %s",
+                    (name, phone, email, instructor_id),
+                )
+        finally:
+            connection.close()
+
+        flash("Instructor updated.", "success")
+        return redirect(url_for("instructors"))
+
+    @app.route("/instructors/<int:instructor_id>/deactivate", methods=["POST"])
+    def deactivate_instructor(instructor_id):
+        connection = get_connection(app)
+        try:
+            if find_instructor(connection, instructor_id) is None:
+                flash("Instructor not found.", "danger")
+                return redirect(url_for("instructors"))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE instructors SET status = 'inactive' WHERE id = %s",
+                    (instructor_id,),
+                )
+        finally:
+            connection.close()
+
+        flash("Instructor deactivated.", "success")
+        return redirect(url_for("instructors"))
+
+    @app.route("/instructors/<int:instructor_id>/delete", methods=["POST"])
+    def delete_instructor(instructor_id):
+        connection = get_connection(app)
+        try:
+            if find_instructor(connection, instructor_id) is None:
+                flash("Instructor not found.", "danger")
+                return redirect(url_for("instructors"))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM class_sessions "
+                    "WHERE instructor_id = %s LIMIT 1",
+                    (instructor_id,),
+                )
+                referenced = cursor.fetchone()
+            if referenced:
+                flash(
+                    "Cannot delete this instructor because a session references it.",
+                    "danger",
+                )
+                return redirect(url_for("instructors"))
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "DELETE FROM instructors WHERE id = %s",
+                        (instructor_id,),
+                    )
+            except pymysql.err.IntegrityError:
+                flash(
+                    "Cannot delete this instructor because a session references it.",
+                    "danger",
+                )
+                return redirect(url_for("instructors"))
+        finally:
+            connection.close()
+
+        flash("Instructor deleted.", "success")
+        return redirect(url_for("instructors"))
 
     @app.route("/class-types")
     def class_types():
