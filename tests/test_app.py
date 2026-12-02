@@ -957,6 +957,10 @@ def test_invalid_session_times_are_rejected_without_database_change(isolated_ses
             {"start_at": "not-a-time", "end_at": "2030-01-10T12:00"},
             b"Enter valid start and end times",
         ),
+        (
+            {"start_at": "2030-01-10", "end_at": "2030-01-10T12:00"},
+            b"Enter valid start and end times",
+        ),
     ]
 
     for times, expected in cases:

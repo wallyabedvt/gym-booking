@@ -596,6 +596,13 @@ def register_routes(app):
             flash("Start and end times are required.", "danger")
             return redirect(url_for("sessions"))
 
+        local_datetime_pattern = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$"
+        if re.fullmatch(local_datetime_pattern, start_value) is None or re.fullmatch(
+            local_datetime_pattern, end_value
+        ) is None:
+            flash("Enter valid start and end times.", "danger")
+            return redirect(url_for("sessions"))
+
         try:
             start_at = datetime.fromisoformat(start_value)
             end_at = datetime.fromisoformat(end_value)
