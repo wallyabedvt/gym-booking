@@ -883,6 +883,131 @@ def register_routes(app):
         flash("Session deleted.", "success")
         return redirect(url_for("sessions"))
 
+    @app.route("/sessions/<int:session_id>/bookings/create", methods=["POST"])
+    def create_booking(session_id):
+        member_id = request.form.get("member_id")
+        connection = get_connection(app)
+        connection.autocommit(False)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, start_at, capacity, status "
+                    "FROM class_sessions WHERE id = %s FOR UPDATE",
+                    (session_id,),
+                )
+                session = cursor.fetchone()
+                if session is None:
+                    connection.rollback()
+                    flash("Session not found.", "danger")
+                    return redirect(url_for("sessions"))
+                now = app.config["NOW"]()
+                if session["status"] != "scheduled":
+                    connection.rollback()
+                    flash("Booking is prohibited for a canceled session.", "danger")
+                    return redirect(url_for("session_roster", session_id=session_id))
+                if session["start_at"] <= now:
+                    connection.rollback()
+                    flash("Booking is prohibited at or after the session start time.", "danger")
+                    return redirect(url_for("session_roster", session_id=session_id))
+
+                cursor.execute(
+                    "SELECT id, status FROM members WHERE id = %s FOR UPDATE",
+                    (member_id,),
+                )
+                member = cursor.fetchone()
+                if member is None:
+                    connection.rollback()
+                    flash("Member not found.", "danger")
+                    return redirect(url_for("session_roster", session_id=session_id))
+                if member["status"] != "active":
+                    connection.rollback()
+                    flash("Inactive members cannot receive new bookings.", "danger")
+                    return redirect(url_for("session_roster", session_id=session_id))
+
+                cursor.execute(
+                    "SELECT id FROM bookings "
+                    "WHERE member_id = %s AND session_id = %s AND status = 'active'",
+                    (member_id, session_id),
+                )
+                if cursor.fetchone() is not None:
+                    connection.rollback()
+                    flash("This member already has an active booking for the session.", "danger")
+                    return redirect(url_for("session_roster", session_id=session_id))
+
+                cursor.execute(
+                    "SELECT COUNT(*) AS active_count FROM bookings "
+                    "WHERE session_id = %s AND status = 'active'",
+                    (session_id,),
+                )
+                active_count = cursor.fetchone()["active_count"]
+                if active_count >= session["capacity"]:
+                    connection.rollback()
+                    flash("This session has reached capacity.", "danger")
+                    return redirect(url_for("session_roster", session_id=session_id))
+
+                cursor.execute(
+                    "INSERT INTO bookings "
+                    "(member_id, session_id, status, is_confirmed_extra, booked_at) "
+                    "VALUES (%s, %s, 'active', FALSE, %s)",
+                    (member_id, session_id, now),
+                )
+                connection.commit()
+        except pymysql.IntegrityError:
+            connection.rollback()
+            flash("This member already has an active booking for the session.", "danger")
+            return redirect(url_for("session_roster", session_id=session_id))
+        finally:
+            connection.close()
+
+        flash("Booking created.", "success")
+        return redirect(url_for("session_roster", session_id=session_id))
+
+    @app.route("/bookings/<int:booking_id>/cancel", methods=["POST"])
+    def cancel_booking(booking_id):
+        connection = get_connection(app)
+        connection.autocommit(False)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT b.id, b.status, b.session_id, cs.start_at, cs.status AS session_status "
+                    "FROM bookings b "
+                    "JOIN class_sessions cs ON cs.id = b.session_id "
+                    "WHERE b.id = %s FOR UPDATE",
+                    (booking_id,),
+                )
+                booking = cursor.fetchone()
+                if booking is None:
+                    connection.rollback()
+                    flash("Booking not found.", "danger")
+                    return redirect(url_for("sessions"))
+                if booking["status"] != "active":
+                    connection.rollback()
+                    flash("Booking is already canceled.", "danger")
+                    return redirect(url_for("session_roster", session_id=booking["session_id"]))
+                now = app.config["NOW"]()
+                if booking["session_status"] != "scheduled":
+                    connection.rollback()
+                    flash("Canceling a booking is prohibited for a canceled session.", "danger")
+                    return redirect(url_for("session_roster", session_id=booking["session_id"]))
+                if booking["start_at"] <= now:
+                    connection.rollback()
+                    flash("Canceling is prohibited at or after the session start time.", "danger")
+                    return redirect(url_for("session_roster", session_id=booking["session_id"]))
+
+                cursor.execute(
+                    "UPDATE bookings "
+                    "SET status = 'canceled', canceled_at = %s, "
+                    "cancellation_source = 'booking' "
+                    "WHERE id = %s AND status = 'active'",
+                    (now, booking_id),
+                )
+                connection.commit()
+        finally:
+            connection.close()
+
+        flash("Booking canceled.", "success")
+        return redirect(url_for("session_roster", session_id=booking["session_id"]))
+
     @app.route("/sessions/<int:session_id>/roster")
     def session_roster(session_id):
         connection = get_connection(app)
@@ -890,7 +1015,8 @@ def register_routes(app):
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SELECT cs.id, ct.name AS class_type_name, "
-                    "i.name AS instructor_name, cs.start_at, cs.end_at, cs.capacity "
+                    "i.name AS instructor_name, cs.start_at, cs.end_at, "
+                    "cs.capacity, cs.status "
                     "FROM class_sessions cs "
                     "JOIN class_types ct ON ct.id = cs.class_type_id "
                     "JOIN instructors i ON i.id = cs.instructor_id "
@@ -902,7 +1028,7 @@ def register_routes(app):
                     flash("Session not found.", "danger")
                     return redirect(url_for("sessions"))
                 cursor.execute(
-                    "SELECT m.name AS member_name, b.status, b.booked_at, "
+                    "SELECT b.id, m.name AS member_name, b.status, b.booked_at, "
                     "b.canceled_at, b.cancellation_source, b.is_confirmed_extra "
                     "FROM bookings b "
                     "JOIN members m ON m.id = b.member_id "
@@ -911,10 +1037,17 @@ def register_routes(app):
                     (session_id,),
                 )
                 bookings = cursor.fetchall()
+                cursor.execute(
+                    "SELECT id, name FROM members "
+                    "WHERE status = 'active' ORDER BY name"
+                )
+                active_members = cursor.fetchall()
         finally:
             connection.close()
         return render_template(
             "sessions/roster.html",
             session=session,
             bookings=bookings,
+            active_members=active_members,
+            now=app.config["NOW"](),
         )

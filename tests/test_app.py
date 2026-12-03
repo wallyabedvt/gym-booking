@@ -3,6 +3,7 @@ import os
 from datetime import timedelta
 
 import pytest
+import pymysql
 
 from app import create_app
 from app.db import get_connection, get_server_connection, load_sql_file
@@ -910,6 +911,287 @@ def test_staff_can_view_active_and_canceled_roster_history(isolated_session_app)
     assert b"Taylor Kim" in canceled_response.data
     assert b"canceled" in canceled_response.data
     assert b"booking" in canceled_response.data
+
+
+def test_staff_can_create_an_ordinary_booking_for_an_active_member(
+    isolated_session_app,
+):
+    client = isolated_session_app.test_client()
+
+    response = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "1"},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"Booking created." in response.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT member_id, session_id, status, is_confirmed_extra "
+                "FROM bookings WHERE session_id = 2 AND member_id = 1"
+            )
+            booking = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert booking == {
+        "member_id": 1,
+        "session_id": 2,
+        "status": "active",
+        "is_confirmed_extra": 0,
+    }
+
+
+def test_duplicate_active_booking_is_rejected_but_database_still_allows_history(
+    isolated_session_app,
+):
+    client = isolated_session_app.test_client()
+
+    first = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "1"},
+        follow_redirects=True,
+    )
+    second = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "1"},
+        follow_redirects=True,
+    )
+
+    assert b"Booking created." in first.data
+    assert b"already has an active booking" in second.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) AS count FROM bookings "
+                "WHERE member_id = 1 AND session_id = 2 AND status = 'active'"
+            )
+            active_count = cursor.fetchone()["count"]
+            cursor.execute(
+                "UPDATE bookings SET status = 'canceled', canceled_at = NOW(), "
+                "cancellation_source = 'booking' "
+                "WHERE member_id = 1 AND session_id = 2 AND status = 'active'"
+            )
+            cursor.execute(
+                "INSERT INTO bookings "
+                "(member_id, session_id, status, is_confirmed_extra) "
+                "VALUES (1, 2, 'active', FALSE)"
+            )
+    finally:
+        connection.close()
+
+    assert active_count == 1
+
+
+def test_duplicate_active_booking_is_enforced_by_the_database(
+    isolated_session_app,
+):
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO bookings "
+                "(member_id, session_id, status, is_confirmed_extra) "
+                "VALUES (1, 2, 'active', FALSE)"
+            )
+            with pytest.raises(pymysql.IntegrityError):
+                cursor.execute(
+                    "INSERT INTO bookings "
+                    "(member_id, session_id, status, is_confirmed_extra) "
+                    "VALUES (1, 2, 'active', FALSE)"
+                )
+    finally:
+        connection.close()
+
+
+def test_inactive_member_and_full_capacity_reject_ordinary_bookings(
+    isolated_session_app,
+):
+    client = isolated_session_app.test_client()
+
+    inactive = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "5"},
+        follow_redirects=True,
+    )
+    assert b"Inactive members cannot receive new bookings" in inactive.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE class_sessions SET capacity = 1 WHERE id = 2"
+            )
+            cursor.execute(
+                "INSERT INTO bookings "
+                "(member_id, session_id, status, is_confirmed_extra) "
+                "VALUES (1, 2, 'active', FALSE)"
+            )
+    finally:
+        connection.close()
+
+    full = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "2"},
+        follow_redirects=True,
+    )
+    assert b"This session has reached capacity" in full.data
+
+
+def test_canceling_booking_frees_spot_and_allows_rebooking(
+    isolated_session_app,
+):
+    client = isolated_session_app.test_client()
+    client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "1"},
+        follow_redirects=True,
+    )
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id FROM bookings "
+                "WHERE member_id = 1 AND session_id = 2 AND status = 'active'"
+            )
+            booking_id = cursor.fetchone()["id"]
+    finally:
+        connection.close()
+
+    canceled = client.post(
+        "/bookings/{}/cancel".format(booking_id),
+        follow_redirects=True,
+    )
+    assert b"Booking canceled." in canceled.data
+
+    rebooked = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "1"},
+        follow_redirects=True,
+    )
+    assert b"Booking created." in rebooked.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT status, cancellation_source, canceled_at "
+                "FROM bookings "
+                "WHERE member_id = 1 AND session_id = 2 "
+                "ORDER BY id"
+            )
+            history = cursor.fetchall()
+    finally:
+        connection.close()
+
+    assert history[0]["status"] == "canceled"
+    assert history[0]["cancellation_source"] == "booking"
+    assert history[0]["canceled_at"] is not None
+    assert history[1]["status"] == "active"
+
+
+def test_booking_and_cancellation_boundaries_use_the_app_clock(
+    isolated_session_app, monkeypatch
+):
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE class_sessions SET start_at = %s, end_at = %s "
+                "WHERE id = 2",
+                (datetime(2030, 1, 10, 10, 0), datetime(2030, 1, 10, 11, 0)),
+            )
+    finally:
+        connection.close()
+
+    client = isolated_session_app.test_client()
+    monkeypatch.setitem(
+        isolated_session_app.config,
+        "NOW",
+        lambda: datetime(2030, 1, 10, 9, 59, 59),
+    )
+    just_before_booking = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "1"},
+        follow_redirects=True,
+    )
+    assert b"Booking created." in just_before_booking.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id FROM bookings "
+                "WHERE member_id = 1 AND session_id = 2 AND status = 'active'"
+            )
+            before_booking_id = cursor.fetchone()["id"]
+    finally:
+        connection.close()
+
+    just_before_cancellation = client.post(
+        "/bookings/{}/cancel".format(before_booking_id),
+        follow_redirects=True,
+    )
+    assert b"Booking canceled." in just_before_cancellation.data
+
+    monkeypatch.setitem(
+        isolated_session_app.config,
+        "NOW",
+        lambda: datetime(2030, 1, 10, 10, 0),
+    )
+
+    booking = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "1"},
+        follow_redirects=True,
+    )
+    assert b"Booking is prohibited at or after" in booking.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO bookings "
+                "(member_id, session_id, status, is_confirmed_extra) "
+                "VALUES (1, 2, 'active', FALSE)"
+            )
+            cursor.execute(
+                "SELECT id FROM bookings "
+                "WHERE member_id = 1 AND session_id = 2 AND status = 'active'"
+            )
+            booking_id = cursor.fetchone()["id"]
+    finally:
+        connection.close()
+
+    cancellation = client.post(
+        "/bookings/{}/cancel".format(booking_id),
+        follow_redirects=True,
+    )
+    assert b"Canceling is prohibited at or after" in cancellation.data
+
+    monkeypatch.setitem(
+        isolated_session_app.config,
+        "NOW",
+        lambda: datetime(2030, 1, 10, 10, 0, 1),
+    )
+    after_booking = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "2"},
+        follow_redirects=True,
+    )
+    assert b"Booking is prohibited at or after" in after_booking.data
+    after_cancellation = client.post(
+        "/bookings/{}/cancel".format(booking_id),
+        follow_redirects=True,
+    )
+    assert b"Canceling is prohibited at or after" in after_cancellation.data
 
 
 def test_staff_can_create_a_session_with_active_type_and_instructor(isolated_session_app):

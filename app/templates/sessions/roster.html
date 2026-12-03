@@ -9,6 +9,26 @@
     <p>{{ session.start_at }} to {{ session.end_at }}</p>
     <p>Capacity: {{ session.capacity }}</p>
 
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    {% if session.status == 'scheduled' and session.start_at > now %}
+    <form action="{{ url_for('create_booking', session_id=session.id) }}" method="post" class="mb-4 d-flex gap-2">
+        <select name="member_id" class="form-select" aria-label="Active member" required>
+            <option value="">Select active member</option>
+            {% for member in active_members %}
+            <option value="{{ member.id }}">{{ member.name }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-primary">Create booking</button>
+    </form>
+    {% endif %}
+
     <table class="table table-striped">
         <thead>
             <tr>
@@ -17,6 +37,7 @@
                 <th>Booked</th>
                 <th>Canceled</th>
                 <th>Cancellation source</th>
+                <th>Actions</th>
             </tr>
         </thead>
         <tbody>
@@ -30,6 +51,13 @@
                 <td>{{ booking.booked_at }}</td>
                 <td>{{ booking.canceled_at or "" }}</td>
                 <td>{{ booking.cancellation_source or "" }}</td>
+                <td>
+                    {% if booking.status == 'active' and session.status == 'scheduled' and session.start_at > now %}
+                    <form action="{{ url_for('cancel_booking', booking_id=booking.id) }}" method="post">
+                        <button type="submit" class="btn btn-sm btn-warning">Cancel booking</button>
+                    </form>
+                    {% endif %}
+                </td>
             </tr>
             {% endfor %}
         </tbody>
