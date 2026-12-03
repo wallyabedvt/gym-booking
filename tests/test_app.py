@@ -1308,6 +1308,60 @@ def test_staff_can_edit_a_session_before_it_starts(isolated_session_app):
     assert updated["capacity"] == 12
 
 
+def test_session_with_confirmed_extra_booking_can_be_edited_at_capacity_minus_one(
+    isolated_session_app,
+):
+    # Seeded Yoga session 1: capacity 3, four active bookings (one staff-confirmed extra).
+    client = isolated_session_app.test_client()
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT start_at, end_at FROM class_sessions WHERE id = 1")
+            original = cursor.fetchone()
+    finally:
+        connection.close()
+    start_value = original["start_at"].strftime("%Y-%m-%dT%H:%M")
+    new_end = original["end_at"] + timedelta(minutes=15)
+    end_value = new_end.strftime("%Y-%m-%dT%H:%M")
+
+    kept = client.post(
+        "/sessions/1/edit",
+        data={
+            "class_type_id": "1",
+            "instructor_id": "1",
+            "start_at": start_value,
+            "end_at": end_value,
+            "capacity": "3",
+        },
+        follow_redirects=True,
+    )
+    too_low = client.post(
+        "/sessions/1/edit",
+        data={
+            "class_type_id": "1",
+            "instructor_id": "1",
+            "start_at": start_value,
+            "end_at": end_value,
+            "capacity": "2",
+        },
+        follow_redirects=True,
+    )
+
+    assert b"Session updated." in kept.data
+    assert b"Capacity cannot be lower" in too_low.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT end_at, capacity FROM class_sessions WHERE id = 1")
+            updated = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert updated["capacity"] == 3
+    assert updated["end_at"].strftime("%Y-%m-%dT%H:%M") == end_value
+
+
 def test_inactive_types_and_instructors_are_unavailable_but_existing_sessions_remain(isolated_session_app):
     client = isolated_session_app.test_client()
 

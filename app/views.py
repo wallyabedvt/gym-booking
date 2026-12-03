@@ -754,14 +754,23 @@ def register_routes(app):
                     return redirect(url_for("sessions"))
 
                 cursor.execute(
-                    "SELECT COUNT(*) AS count FROM bookings "
+                    "SELECT COUNT(*) AS active_count, "
+                    "COALESCE(SUM(is_confirmed_extra), 0) AS extra_count "
+                    "FROM bookings "
                     "WHERE session_id = %s AND status = 'active'",
                     (session_id,),
                 )
-                active_booking_count = cursor.fetchone()["count"]
-                if capacity < active_booking_count:
+                counts = cursor.fetchone()
+                active_booking_count = counts["active_count"]
+                # A staff-confirmed extra booking may sit one above capacity (PRD),
+                # so capacity can be as low as active bookings minus one in that case.
+                minimum_capacity = active_booking_count - (
+                    1 if counts["extra_count"] else 0
+                )
+                if capacity < minimum_capacity:
                     flash(
-                        "Capacity cannot be lower than the active booking count.",
+                        "Capacity cannot be lower than the active booking count "
+                        "(excluding one staff-confirmed extra booking).",
                         "danger",
                     )
                     return redirect(url_for("sessions"))
