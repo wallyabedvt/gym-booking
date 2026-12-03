@@ -546,14 +546,17 @@ def register_routes(app):
                 cursor.execute(
                     "SELECT cs.id, ct.name AS class_type_name, "
                     "i.name AS instructor_name, cs.start_at, cs.end_at, "
-                    "cs.capacity, COUNT(CASE WHEN b.status = 'active' "
+                    "cs.capacity, cs.status, cs.canceled_at, "
+                    "COUNT(CASE WHEN b.status = 'active' "
                     "THEN 1 ELSE NULL END) AS active_booking_count "
                     "FROM class_sessions cs "
                     "JOIN class_types ct ON ct.id = cs.class_type_id "
                     "JOIN instructors i ON i.id = cs.instructor_id "
                     "LEFT JOIN bookings b ON b.session_id = cs.id "
-                    "WHERE cs.status = 'scheduled' AND cs.start_at >= %s "
-                    "GROUP BY cs.id, ct.name, i.name, cs.start_at, cs.end_at, cs.capacity "
+                    "WHERE (cs.status = 'scheduled' AND cs.start_at >= %s) "
+                    "OR cs.status = 'canceled' "
+                    "GROUP BY cs.id, ct.name, i.name, cs.start_at, cs.end_at, "
+                    "cs.capacity, cs.status, cs.canceled_at "
                     "ORDER BY cs.start_at",
                     # Use the app's replaceable clock, not MySQL NOW(), so tests can set "now".
                     (app.config["NOW"](),),
@@ -672,6 +675,203 @@ def register_routes(app):
             connection.close()
 
         flash("Session created.", "success")
+        return redirect(url_for("sessions"))
+
+    @app.route("/sessions/<int:session_id>/edit", methods=["POST"])
+    def edit_session(session_id):
+        class_type_id = request.form.get("class_type_id")
+        instructor_id = request.form.get("instructor_id")
+        start_value = (request.form.get("start_at") or "").strip()
+        end_value = (request.form.get("end_at") or "").strip()
+        capacity_value = (request.form.get("capacity") or "").strip()
+
+        if not class_type_id or not instructor_id:
+            flash("Select a class type and instructor.", "danger")
+            return redirect(url_for("sessions"))
+        if not start_value or not end_value:
+            flash("Start and end times are required.", "danger")
+            return redirect(url_for("sessions"))
+
+        local_datetime_pattern = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$"
+        if re.fullmatch(local_datetime_pattern, start_value) is None or re.fullmatch(
+            local_datetime_pattern, end_value
+        ) is None:
+            flash("Enter valid start and end times.", "danger")
+            return redirect(url_for("sessions"))
+
+        try:
+            start_at = datetime.fromisoformat(start_value)
+            end_at = datetime.fromisoformat(end_value)
+            capacity = int(capacity_value)
+        except (TypeError, ValueError):
+            flash("Enter valid session details.", "danger")
+            return redirect(url_for("sessions"))
+
+        if end_at <= start_at:
+            flash("End time must be after start time.", "danger")
+            return redirect(url_for("sessions"))
+        if capacity < 1 or capacity > 65535:
+            flash("Capacity must be between 1 and 65535.", "danger")
+            return redirect(url_for("sessions"))
+
+        connection = get_connection(app)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, start_at, status FROM class_sessions WHERE id = %s",
+                    (session_id,),
+                )
+                session = cursor.fetchone()
+                if session is None:
+                    flash("Session not found.", "danger")
+                    return redirect(url_for("sessions"))
+                if session["status"] != "scheduled":
+                    flash("Canceled sessions cannot be edited.", "danger")
+                    return redirect(url_for("sessions"))
+                if start_at <= app.config["NOW"]():
+                    flash("Editing is prohibited at or after the session start time.", "danger")
+                    return redirect(url_for("sessions"))
+                if session["start_at"] <= app.config["NOW"]():
+                    flash("Editing is prohibited at or after the session start time.", "danger")
+                    return redirect(url_for("sessions"))
+
+                cursor.execute(
+                    "SELECT id FROM class_types "
+                    "WHERE id = %s AND status = 'active'",
+                    (class_type_id,),
+                )
+                if cursor.fetchone() is None:
+                    flash("Select an active class type.", "danger")
+                    return redirect(url_for("sessions"))
+
+                cursor.execute(
+                    "SELECT id FROM instructors "
+                    "WHERE id = %s AND status = 'active'",
+                    (instructor_id,),
+                )
+                if cursor.fetchone() is None:
+                    flash("Select an active instructor.", "danger")
+                    return redirect(url_for("sessions"))
+
+                cursor.execute(
+                    "SELECT COUNT(*) AS count FROM bookings "
+                    "WHERE session_id = %s AND status = 'active'",
+                    (session_id,),
+                )
+                active_booking_count = cursor.fetchone()["count"]
+                if capacity < active_booking_count:
+                    flash(
+                        "Capacity cannot be lower than the active booking count.",
+                        "danger",
+                    )
+                    return redirect(url_for("sessions"))
+
+                cursor.execute(
+                    "SELECT id FROM class_sessions "
+                    "WHERE id != %s AND instructor_id = %s AND status = 'scheduled' "
+                    "AND start_at < %s AND end_at > %s "
+                    "LIMIT 1",
+                    (session_id, instructor_id, end_at, start_at),
+                )
+                if cursor.fetchone() is not None:
+                    flash("This instructor overlaps another class session.", "danger")
+                    return redirect(url_for("sessions"))
+
+                cursor.execute(
+                    "UPDATE class_sessions "
+                    "SET class_type_id = %s, instructor_id = %s, "
+                    "start_at = %s, end_at = %s, capacity = %s "
+                    "WHERE id = %s",
+                    (
+                        class_type_id,
+                        instructor_id,
+                        start_at,
+                        end_at,
+                        capacity,
+                        session_id,
+                    ),
+                )
+        finally:
+            connection.close()
+
+        flash("Session updated.", "success")
+        return redirect(url_for("sessions"))
+
+    @app.route("/sessions/<int:session_id>/cancel", methods=["POST"])
+    def cancel_session(session_id):
+        connection = get_connection(app)
+        now = app.config["NOW"]()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, start_at, status FROM class_sessions WHERE id = %s",
+                    (session_id,),
+                )
+                session = cursor.fetchone()
+                if session is None:
+                    flash("Session not found.", "danger")
+                    return redirect(url_for("sessions"))
+                if session["status"] != "scheduled":
+                    flash("Session is already canceled.", "danger")
+                    return redirect(url_for("sessions"))
+                if session["start_at"] <= now:
+                    flash("Canceling is prohibited at or after the session start time.", "danger")
+                    return redirect(url_for("sessions"))
+
+                cursor.execute(
+                    "UPDATE bookings SET status = 'canceled', canceled_at = %s, "
+                    "cancellation_source = 'session' "
+                    "WHERE session_id = %s AND status = 'active'",
+                    (now, session_id),
+                )
+                cursor.execute(
+                    "UPDATE class_sessions SET status = 'canceled', canceled_at = %s "
+                    "WHERE id = %s",
+                    (now, session_id),
+                )
+        finally:
+            connection.close()
+
+        flash("Session canceled.", "success")
+        return redirect(url_for("sessions"))
+
+    @app.route("/sessions/<int:session_id>/delete", methods=["POST"])
+    def delete_session(session_id):
+        connection = get_connection(app)
+        now = app.config["NOW"]()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, start_at, status FROM class_sessions WHERE id = %s",
+                    (session_id,),
+                )
+                session = cursor.fetchone()
+                if session is None:
+                    flash("Session not found.", "danger")
+                    return redirect(url_for("sessions"))
+                if session["status"] != "scheduled":
+                    flash("Canceled sessions cannot be permanently deleted.", "danger")
+                    return redirect(url_for("sessions"))
+                if session["start_at"] <= now:
+                    flash("Deletion is prohibited at or after the session start time.", "danger")
+                    return redirect(url_for("sessions"))
+
+                cursor.execute(
+                    "SELECT id FROM bookings WHERE session_id = %s LIMIT 1",
+                    (session_id,),
+                )
+                if cursor.fetchone() is not None:
+                    flash(
+                        "This session has booking history and cannot be permanently deleted. Cancel it instead.",
+                        "danger",
+                    )
+                    return redirect(url_for("sessions"))
+
+                cursor.execute("DELETE FROM class_sessions WHERE id = %s", (session_id,))
+        finally:
+            connection.close()
+
+        flash("Session deleted.", "success")
         return redirect(url_for("sessions"))
 
     @app.route("/sessions/<int:session_id>/roster")

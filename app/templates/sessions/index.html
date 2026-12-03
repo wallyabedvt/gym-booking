@@ -61,7 +61,9 @@
                 <th>End</th>
                 <th>Capacity</th>
                 <th>Active bookings</th>
+                <th>Status</th>
                 <th>Roster</th>
+                <th>Actions</th>
             </tr>
         </thead>
         <tbody>
@@ -73,7 +75,57 @@
                 <td>{{ session.end_at }}</td>
                 <td>{{ session.capacity }}</td>
                 <td>{{ session.active_booking_count }}</td>
+                <td>{{ session.status }}</td>
                 <td><a href="{{ url_for('session_roster', session_id=session.id) }}">View roster</a></td>
+                <td>
+                    {% if session.status == 'scheduled' %}
+                    <details>
+                        <summary>Edit</summary>
+                        <form action="{{ url_for('edit_session', session_id=session.id) }}" method="post" class="mt-2">
+                            <div class="mb-2">
+                                <label class="form-label" for="class_type_{{ session.id }}">Class type</label>
+                                <select id="class_type_{{ session.id }}" name="class_type_id" class="form-control" required>
+                                    {% for class_type in active_class_types %}
+                                    <option value="{{ class_type.id }}" {% if class_type.name == session.class_type_name %}selected{% endif %}>{{ class_type.name }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label" for="instructor_{{ session.id }}">Instructor</label>
+                                <select id="instructor_{{ session.id }}" name="instructor_id" class="form-control" required>
+                                    {% for instructor in active_instructors %}
+                                    <option value="{{ instructor.id }}" {% if instructor.name == session.instructor_name %}selected{% endif %}>{{ instructor.name }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label" for="start_{{ session.id }}">Start</label>
+                                <input id="start_{{ session.id }}" name="start_at" type="datetime-local" class="form-control"
+                                    value="{{ session.start_at.strftime('%Y-%m-%dT%H:%M') }}" required>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label" for="end_{{ session.id }}">End</label>
+                                <input id="end_{{ session.id }}" name="end_at" type="datetime-local" class="form-control"
+                                    value="{{ session.end_at.strftime('%Y-%m-%dT%H:%M') }}" required>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label" for="capacity_{{ session.id }}">Capacity</label>
+                                <input id="capacity_{{ session.id }}" name="capacity" type="number" min="1" class="form-control"
+                                    value="{{ session.capacity }}" required>
+                            </div>
+                            <button type="submit" class="btn btn-sm btn-primary">Save</button>
+                        </form>
+                    </details>
+                    <form action="{{ url_for('cancel_session', session_id=session.id) }}" method="post" class="d-inline">
+                        <button type="submit" class="btn btn-sm btn-warning">Cancel</button>
+                    </form>
+                    <form action="{{ url_for('delete_session', session_id=session.id) }}" method="post" class="d-inline">
+                        <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                    </form>
+                    {% else %}
+                    <span class="text-muted">Canceled</span>
+                    {% endif %}
+                </td>
             </tr>
             {% endfor %}
         </tbody>

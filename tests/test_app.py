@@ -874,6 +874,9 @@ def test_staff_can_view_upcoming_sessions_with_booking_counts(isolated_session_a
     assert b"Maya Chen" in response.data
     assert b"Capacity" in response.data
     assert b"Active bookings" in response.data
+    assert b"Edit" in response.data
+    assert b"Cancel" in response.data
+    assert b"Delete" in response.data
 
 
 def test_schedule_uses_the_app_clock_to_decide_upcoming_sessions(
@@ -1083,6 +1086,226 @@ def test_instructor_overlaps_are_rejected_but_back_to_back_is_allowed(isolated_s
         follow_redirects=True,
     )
     assert b"Session created." in allowed.data, allowed.data.decode("utf-8", errors="replace")
+
+
+def test_staff_can_cancel_a_session_and_cancel_active_booking_history(
+    isolated_session_app, monkeypatch
+):
+    monkeypatch.setitem(
+        isolated_session_app.config,
+        "NOW",
+        lambda: datetime(2030, 1, 1),
+    )
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE class_sessions SET start_at = %s, end_at = %s "
+                "WHERE id = 1",
+                (datetime(2030, 1, 10, 10, 0), datetime(2030, 1, 10, 11, 0)),
+            )
+    finally:
+        connection.close()
+
+    client = isolated_session_app.test_client()
+
+    response = client.post("/sessions/1/cancel", follow_redirects=True)
+
+    assert response.status_code == 200
+    assert b"Session canceled." in response.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT status, canceled_at FROM class_sessions WHERE id = 1"
+            )
+            session = cursor.fetchone()
+            cursor.execute(
+                "SELECT status, cancellation_source, COUNT(*) AS count "
+                "FROM bookings WHERE session_id = 1 "
+                "GROUP BY status, cancellation_source"
+            )
+            booking_history = cursor.fetchall()
+    finally:
+        connection.close()
+
+    assert session["status"] == "canceled"
+    assert session["canceled_at"] is not None
+    assert booking_history == [
+        {
+            "status": "canceled",
+            "cancellation_source": "session",
+            "count": 4,
+        }
+    ]
+
+
+def test_staff_can_delete_a_session_with_no_booking_history(isolated_session_app):
+    client = isolated_session_app.test_client()
+
+    response = client.post(
+        "/sessions/create",
+        data={
+            "class_type_id": "2",
+            "instructor_id": "2",
+            "start_at": "2030-01-10T10:00",
+            "end_at": "2030-01-10T11:00",
+            "capacity": "12",
+        },
+        follow_redirects=True,
+    )
+    assert b"Session created." in response.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id FROM class_sessions WHERE capacity = 12 "
+                "ORDER BY id DESC LIMIT 1"
+            )
+            created = cursor.fetchone()
+    finally:
+        connection.close()
+
+    response = client.post(
+        "/sessions/{}/delete".format(created["id"]),
+        follow_redirects=True,
+    )
+    assert b"Session deleted." in response.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) AS count FROM class_sessions WHERE id = %s",
+                (created["id"],),
+            )
+            remaining = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert remaining["count"] == 0
+
+
+def test_staff_cannot_delete_a_session_with_booking_history(isolated_session_app):
+    response = isolated_session_app.test_client().post(
+        "/sessions/1/delete",
+        follow_redirects=True,
+    )
+
+    assert b"cannot be permanently deleted" in response.data
+
+
+def test_edit_rejects_capacity_below_active_booking_count(isolated_session_app):
+    response = isolated_session_app.test_client().post(
+        "/sessions/1/edit",
+        data={
+            "class_type_id": "1",
+            "instructor_id": "1",
+            "start_at": "2030-01-10T10:00",
+            "end_at": "2030-01-10T11:00",
+            "capacity": "2",
+        },
+        follow_redirects=True,
+    )
+
+    assert b"Capacity cannot be lower than the active booking count" in response.data
+
+
+def test_edit_and_cancel_boundaries_use_the_app_clock(
+    isolated_session_app, monkeypatch
+):
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE class_sessions SET start_at = %s, end_at = %s "
+                "WHERE id = 1",
+                (datetime(2030, 1, 10, 10, 0), datetime(2030, 1, 10, 11, 0)),
+            )
+    finally:
+        connection.close()
+
+    client = isolated_session_app.test_client()
+
+    monkeypatch.setitem(
+        isolated_session_app.config,
+        "NOW",
+        lambda: datetime(2030, 1, 9, 23, 59, 59),
+    )
+    just_before_edit = client.post(
+        "/sessions/1/edit",
+        data={
+            "class_type_id": "1",
+            "instructor_id": "1",
+            "start_at": "2030-01-10T10:00",
+            "end_at": "2030-01-10T11:00",
+            "capacity": "4",
+        },
+        follow_redirects=True,
+    )
+    assert b"Session updated." in just_before_edit.data
+
+    monkeypatch.setitem(
+        isolated_session_app.config,
+        "NOW",
+        lambda: datetime(2030, 1, 10, 10, 0, 0),
+    )
+    exactly_at = client.post("/sessions/1/cancel", follow_redirects=True)
+    assert b"prohibited at or after" in exactly_at.data
+
+    monkeypatch.setitem(
+        isolated_session_app.config,
+        "NOW",
+        lambda: datetime(2030, 1, 10, 10, 0, 1),
+    )
+    after_start = client.post("/sessions/1/edit", data={
+        "class_type_id": "1",
+        "instructor_id": "1",
+        "start_at": "2030-01-10T12:00",
+        "end_at": "2030-01-10T13:00",
+        "capacity": "4",
+    }, follow_redirects=True)
+    assert b"prohibited at or after" in after_start.data
+
+
+def test_staff_can_edit_a_session_before_it_starts(isolated_session_app):
+    client = isolated_session_app.test_client()
+
+    response = client.post(
+        "/sessions/1/edit",
+        data={
+            "class_type_id": "2",
+            "instructor_id": "2",
+            "start_at": "2030-01-10T10:00",
+            "end_at": "2030-01-10T11:00",
+            "capacity": "12",
+        },
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"Session updated." in response.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT ct.name AS class_type_name, i.name AS instructor_name, "
+                "cs.start_at, cs.end_at, cs.capacity "
+                "FROM class_sessions cs "
+                "JOIN class_types ct ON ct.id = cs.class_type_id "
+                "JOIN instructors i ON i.id = cs.instructor_id "
+                "WHERE cs.id = 1"
+            )
+            updated = cursor.fetchone()
+    finally:
+        connection.close()
+
+    assert updated["class_type_name"] == "Spin"
+    assert updated["instructor_name"] == "Jordan Blake"
+    assert updated["capacity"] == 12
 
 
 def test_inactive_types_and_instructors_are_unavailable_but_existing_sessions_remain(isolated_session_app):
