@@ -63,9 +63,9 @@ Tests use the Flask test client against an isolated MySQL database (`TEST_MYSQL_
 |---|---|
 | [docs/grill-transcript.md](docs/grill-transcript.md) | Grill session transcript (raw export: `chat-history/02-grill.json`) |
 | [docs/decisions.md](docs/decisions.md) | My overrides of the agent's recommendations |
-| [docs/prd.md](docs/prd.md) | Product requirements (raw version: commit `30f39b3`) |
+| [docs/prd.md](docs/prd.md) | Product requirements (raw version: commit `c2dce23`) |
 | [docs/prd-changelog.md](docs/prd-changelog.md) | My substantive PRD edits |
-| [issues/](issues/) | Issues from `/to-issues` (raw: `16e7b93`, corrected: `560638a`) |
+| [issues/](issues/) | Issues from `/to-issues` (raw: `df2a62b`, corrected: `11b71e9`) |
 | [docs/defects.md](docs/defects.md) | Defects I caught in the agent's code, each with a fix commit |
 | [docs/reflection.md](docs/reflection.md) | Reflection on AI-assisted spec-driven development |
 | [chat-history/](chat-history/) | Exported agent chat sessions |

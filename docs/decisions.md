@@ -1,6 +1,6 @@
 # Decisions (overrides)
 
-Evidence: [`grill-transcript.md`](grill-transcript.md) (committed in `bfd1977`), generated from the raw export [`chat-history/02-grill.json`](../chat-history/02-grill.json). Line links open the transcript in plain view.
+Evidence: [`grill-transcript.md`](grill-transcript.md) (committed in `cb773ad`), generated from the raw export [`chat-history/02-grill.json`](../chat-history/02-grill.json). Line links open the transcript in plain view.
 
 ## Overrides (my answer differs from the agent's recommendation)
 
