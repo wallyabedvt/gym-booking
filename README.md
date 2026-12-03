@@ -1,6 +1,6 @@
 # Gym Booking
 
-**Video demonstration:** _link coming soon_
+**Video demonstration:** [Watch the gym booking demo](https://youtu.be/dsInQeDHGW0)
 
 A local, staff-operated web app for a small gym's front desk: manage class types, instructors, and members, schedule one-off class sessions, and book members into sessions with capacity rules, a single staff-confirmed over-capacity booking, and full cancellation history.
 
