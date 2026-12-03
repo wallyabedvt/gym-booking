@@ -1044,6 +1044,140 @@ def test_inactive_member_and_full_capacity_reject_ordinary_bookings(
     assert b"This session has reached capacity" in full.data
 
 
+def test_staff_must_confirm_first_over_capacity_booking_and_second_is_rejected(
+    isolated_session_app,
+):
+    client = isolated_session_app.test_client()
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE class_sessions SET capacity = 1 WHERE id = 2")
+            cursor.execute(
+                "INSERT INTO bookings "
+                "(member_id, session_id, status, is_confirmed_extra) "
+                "VALUES (1, 2, 'active', FALSE)"
+            )
+    finally:
+        connection.close()
+
+    ordinary = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "2"},
+        follow_redirects=True,
+    )
+    assert b"reached capacity" in ordinary.data
+    assert b"Confirm over-capacity booking" in ordinary.data
+
+    confirmed = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "2", "confirm_extra": "1"},
+        follow_redirects=True,
+    )
+    assert b"Over-capacity booking confirmed." in confirmed.data
+
+    ordinary_after_extra = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "4"},
+        follow_redirects=True,
+    )
+    assert b"reached capacity" in ordinary_after_extra.data
+
+    second = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "3", "confirm_extra": "1"},
+        follow_redirects=True,
+    )
+    assert b"only one" in second.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) AS extra_count "
+                "FROM bookings "
+                "WHERE session_id = 2 AND status = 'active' "
+                "AND is_confirmed_extra = TRUE"
+            )
+            extra_count = cursor.fetchone()["extra_count"]
+    finally:
+        connection.close()
+
+    assert extra_count == 1
+
+
+def test_canceling_override_allows_another_confirmed_rebooking(
+    isolated_session_app,
+):
+    client = isolated_session_app.test_client()
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE class_sessions SET capacity = 1 WHERE id = 2")
+            cursor.execute(
+                "INSERT INTO bookings "
+                "(member_id, session_id, status, is_confirmed_extra) "
+                "VALUES (1, 2, 'active', FALSE)"
+            )
+    finally:
+        connection.close()
+
+    confirmed = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "2", "confirm_extra": "1"},
+        follow_redirects=True,
+    )
+    assert b"Over-capacity booking confirmed." in confirmed.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id FROM bookings "
+                "WHERE session_id = 2 AND member_id = 2 "
+                "AND status = 'active' AND is_confirmed_extra = TRUE"
+            )
+            override_id = cursor.fetchone()["id"]
+    finally:
+        connection.close()
+
+    canceled = client.post(
+        "/bookings/{}/cancel".format(override_id),
+        follow_redirects=True,
+    )
+    assert b"Booking canceled." in canceled.data
+
+    rebooked = client.post(
+        "/sessions/2/bookings/create",
+        data={"member_id": "3", "confirm_extra": "1"},
+        follow_redirects=True,
+    )
+    assert b"Over-capacity booking confirmed." in rebooked.data
+
+    connection = get_connection(isolated_session_app)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT status, is_confirmed_extra, cancellation_source "
+                "FROM bookings "
+                "WHERE session_id = 2 AND member_id = 2"
+            )
+            canceled_override = cursor.fetchone()
+            cursor.execute(
+                "SELECT COUNT(*) AS extra_count "
+                "FROM bookings "
+                "WHERE session_id = 2 AND status = 'active' "
+                "AND is_confirmed_extra = TRUE"
+            )
+            extra_count = cursor.fetchone()["extra_count"]
+    finally:
+        connection.close()
+
+    assert canceled_override["status"] == "canceled"
+    assert canceled_override["is_confirmed_extra"] == 1
+    assert canceled_override["cancellation_source"] == "booking"
+    assert extra_count == 1
+
+
 def test_canceling_booking_frees_spot_and_allows_rebooking(
     isolated_session_app,
 ):

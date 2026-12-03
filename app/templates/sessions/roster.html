@@ -25,7 +25,15 @@
             <option value="{{ member.id }}">{{ member.name }}</option>
             {% endfor %}
         </select>
+        {% if booking_counts.active_count >= session.capacity %}
+        <div class="form-check d-flex align-items-center">
+            <input id="confirm_extra" name="confirm_extra" type="checkbox" value="1" class="form-check-input me-2">
+            <label for="confirm_extra" class="form-check-label">Confirm over-capacity booking</label>
+        </div>
+        <button type="submit" class="btn btn-warning">Confirm over-capacity booking</button>
+        {% else %}
         <button type="submit" class="btn btn-primary">Create booking</button>
+        {% endif %}
     </form>
     {% endif %}
 

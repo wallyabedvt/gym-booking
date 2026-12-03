@@ -940,16 +940,44 @@ def register_routes(app):
                     (session_id,),
                 )
                 active_count = cursor.fetchone()["active_count"]
+                confirm_extra = request.form.get("confirm_extra") == "1"
                 if active_count >= session["capacity"]:
+                    if not confirm_extra:
+                        connection.rollback()
+                        flash(
+                            "This session has reached capacity. Confirm over-capacity "
+                            "booking explicitly to create the exception.",
+                            "danger",
+                        )
+                        return redirect(url_for("session_roster", session_id=session_id))
+                    cursor.execute(
+                        "SELECT COUNT(*) AS extra_count FROM bookings "
+                        "WHERE session_id = %s AND status = 'active' "
+                        "AND is_confirmed_extra = TRUE",
+                        (session_id,),
+                    )
+                    if cursor.fetchone()["extra_count"] >= 1:
+                        connection.rollback()
+                        flash(
+                            "This session already has one active over-capacity booking; "
+                            "only one is allowed.",
+                            "danger",
+                        )
+                        return redirect(url_for("session_roster", session_id=session_id))
+                elif confirm_extra:
                     connection.rollback()
-                    flash("This session has reached capacity.", "danger")
+                    flash(
+                        "An over-capacity confirmation is only allowed when the session "
+                        "is full.",
+                        "danger",
+                    )
                     return redirect(url_for("session_roster", session_id=session_id))
 
                 cursor.execute(
                     "INSERT INTO bookings "
                     "(member_id, session_id, status, is_confirmed_extra, booked_at) "
-                    "VALUES (%s, %s, 'active', FALSE, %s)",
-                    (member_id, session_id, now),
+                    "VALUES (%s, %s, 'active', %s, %s)",
+                    (member_id, session_id, confirm_extra, now),
                 )
                 connection.commit()
         except pymysql.IntegrityError:
@@ -959,7 +987,10 @@ def register_routes(app):
         finally:
             connection.close()
 
-        flash("Booking created.", "success")
+        if confirm_extra:
+            flash("Over-capacity booking confirmed.", "success")
+        else:
+            flash("Booking created.", "success")
         return redirect(url_for("session_roster", session_id=session_id))
 
     @app.route("/bookings/<int:booking_id>/cancel", methods=["POST"])
@@ -1042,6 +1073,14 @@ def register_routes(app):
                     "WHERE status = 'active' ORDER BY name"
                 )
                 active_members = cursor.fetchall()
+                cursor.execute(
+                    "SELECT COUNT(*) AS active_count, "
+                    "COALESCE(SUM(is_confirmed_extra), 0) AS extra_count "
+                    "FROM bookings "
+                    "WHERE session_id = %s AND status = 'active'",
+                    (session_id,),
+                )
+                booking_counts = cursor.fetchone()
         finally:
             connection.close()
         return render_template(
@@ -1049,5 +1088,6 @@ def register_routes(app):
             session=session,
             bookings=bookings,
             active_members=active_members,
+            booking_counts=booking_counts,
             now=app.config["NOW"](),
         )
