@@ -34,6 +34,11 @@ def load_sql(connection, path, now):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--with-seed", action="store_true")
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Drop and recreate the database first (fresh demo data relative to now).",
+    )
     parser.add_argument("--database")
     args = parser.parse_args()
 
@@ -51,6 +56,8 @@ def main():
     )
     try:
         with connection.cursor() as cursor:
+            if args.reset:
+                cursor.execute("DROP DATABASE IF EXISTS `" + database + "`")
             cursor.execute("CREATE DATABASE IF NOT EXISTS `" + database + "` "
                            "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
 
