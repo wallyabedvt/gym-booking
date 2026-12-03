@@ -35,6 +35,8 @@ def load_sql_file(app, path, database):
     statements = [statement.strip() for statement in sql.split(";") if statement.strip()]
     try:
         with connection.cursor() as cursor:
+            # seed.sql uses @now; take it from the app clock, not MySQL's NOW().
+            cursor.execute("SET @now = %s", (app.config["NOW"]().replace(microsecond=0),))
             for statement in statements:
                 cursor.execute(statement)
     finally:

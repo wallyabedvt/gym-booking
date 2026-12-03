@@ -21,10 +21,12 @@ def identifier(value):
     return value
 
 
-def load_sql(connection, path):
+def load_sql(connection, path, now):
     sql = Path(path).read_text(encoding="utf-8")
     statements = [statement.strip() for statement in sql.split(";") if statement.strip()]
     with connection.cursor() as cursor:
+        # seed.sql uses @now; take it from the app clock, not MySQL's NOW().
+        cursor.execute("SET @now = %s", (now,))
         for statement in statements:
             cursor.execute(statement)
 
@@ -53,9 +55,10 @@ def main():
                            "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
 
         connection.select_db(database)
-        load_sql(connection, root / "db" / "schema.sql")
+        now = config["NOW"]().replace(microsecond=0)
+        load_sql(connection, root / "db" / "schema.sql", now)
         if args.with_seed:
-            load_sql(connection, root / "db" / "seed.sql")
+            load_sql(connection, root / "db" / "seed.sql", now)
     finally:
         connection.close()
 
