@@ -2,6 +2,8 @@
 
 **Video demonstration:** [Watch the gym booking demo](https://youtu.be/dsInQeDHGW0)
 
+The video shows the original repository URL. The same [D6 fix commit](https://github.com/wallyabedvt/gym-booking-submission/commit/683cb15f95349a07a34c37bcf01ff9d07e211bb8) is available in this repository.
+
 A local, staff-operated web app for a small gym's front desk: manage class types, instructors, and members, schedule one-off class sessions, and book members into sessions with capacity rules, a single staff-confirmed over-capacity booking, and full cancellation history.
 
 Built with **Python Flask** and **MySQL** (PyMySQL, raw parameterized SQL) using spec-driven development with an AI coding agent (GitHub Copilot) and the course skills: `/setup-repo` → `/grill-with-docs` → `/to-prd` → `/to-issues` → `/implement`.
@@ -11,8 +13,8 @@ Built with **Python Flask** and **MySQL** (PyMySQL, raw parameterized SQL) using
 Requirements: Python 3.11+, a local MySQL 8 server.
 
 ```powershell
-git clone https://github.com/wallyabedvt/gym-booking.git
-cd gym-booking
+git clone https://github.com/wallyabedvt/gym-booking-submission.git
+cd gym-booking-submission
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
